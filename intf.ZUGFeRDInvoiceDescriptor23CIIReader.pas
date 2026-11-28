@@ -207,7 +207,8 @@ end;
 
 // Ergänzt einen aus #SKONTO#/#VERZUG# gelesenen Eintrag um die strukturierten Angaben
 // desselben Blocks (BG-X-44/BG-X-45), soweit der Text sie nicht schon liefert.
-// Passt nur bei gleicher Art und - falls beide einen haben - gleichem Prozentsatz.
+// Passt nur bei gleicher Art und - falls beide einen haben - gleichem Prozentsatz und
+// gleicher Tageszahl (zwei Staffeln mit demselben Satz, z. B. 2 % nach 10 und nach 20 Tagen).
 function MergeStructuredPaymentTerm(paymentTerm, structured: TZUGFeRDPaymentTerms): boolean;
 begin
   Result := false;
@@ -217,6 +218,9 @@ begin
     exit;
   if paymentTerm.Percentage.HasValue and structured.Percentage.HasValue and
      (paymentTerm.Percentage.Value <> structured.Percentage.Value) then
+    exit;
+  if paymentTerm.DueDays.HasValue and structured.DueDays.HasValue and
+     (paymentTerm.DueDays.Value <> structured.DueDays.Value) then
     exit;
   if not paymentTerm.Percentage.HasValue then
     paymentTerm.Percentage := structured.Percentage;
@@ -292,8 +296,10 @@ begin
           var paymentTerm : TZUGFeRDPaymentTerms := TZUGFeRDPaymentTerms.Create;
           if first then
           begin
+            // Angaben, die es je Block nur einmal gibt, am ersten Eintrag
             paymentTerm.Description:= Description;
             paymentTerm.DueDate:= TZUGFeRDXmlUtils.NodeAsDateTime(nodes[i], './/ram:DueDateDateTime/udt:DateTimeString');
+            paymentTerm.PartialPaymentAmount:= structured.PartialPaymentAmount;
             first:= false;
           end;
           var Parts: TArray<string> := Term.Split(['#']); // 0 Leer, 1 SKONTO/VERZUG, 2 TAGE, 3 PROZENT, 4 Leer or BASISWERT

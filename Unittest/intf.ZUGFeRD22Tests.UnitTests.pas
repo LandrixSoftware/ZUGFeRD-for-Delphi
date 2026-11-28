@@ -264,6 +264,8 @@ type
     [Test]
     procedure TestPaymentTermsXRechnungSkontoWithoutTrailingHash;
     [Test]
+    procedure TestPaymentTermsXRechnungSkontoSameRateDifferentDays;
+    [Test]
     procedure TestBuyerOrderReferenceLineId;
     [Test]
     procedure TestRequiredDirectDebitFieldsShouldExist;
@@ -5605,6 +5607,47 @@ begin
     Assert.AreEqual<Currency>(1374.06, desc.PaymentTermsList[0].BaseAmount.Value);
     Assert.AreEqual(EncodeDate(2026, 11, 11), desc.PaymentTermsList[0].MaturityDate.Value);
     Assert.AreEqual(EncodeDate(2026, 12, 31), desc.PaymentTermsList[0].DueDate.Value);
+  finally
+    desc.Free;
+  end;
+end;
+
+procedure TZUGFeRD22Tests.TestPaymentTermsXRechnungSkontoSameRateDifferentDays;
+var
+  desc: TZUGFeRDInvoiceDescriptor;
+begin
+  // Zwei Staffeln mit demselben Satz (2 % nach 10 und nach 20 Tagen) in einem Block.
+  // BG-X-44 beschreibt die Staffel nach 20 Tagen und darf deshalb nicht an der ersten
+  // landen. PartialPaymentAmount gibt es je Block nur einmal und gehoert an den ersten Eintrag.
+  desc := LoadExtendedInvoiceWithPaymentTerms(DemodataPath('zugferd21\zugferd_2p1_EXTENDED_Warenrechnung-factur-x.xml'),
+    '<ram:SpecifiedTradePaymentTerms>' +
+      '<ram:Description>#SKONTO#TAGE=10#PROZENT=2.00#' + #10 + '#SKONTO#TAGE=20#PROZENT=2.00#</ram:Description>' +
+      '<ram:DueDateDateTime><udt:DateTimeString format="102">20261231</udt:DateTimeString></ram:DueDateDateTime>' +
+      '<ram:PartialPaymentAmount>100.00</ram:PartialPaymentAmount>' +
+      '<ram:ApplicableTradePaymentDiscountTerms>' +
+        '<ram:BasisPeriodMeasure unitCode="DAY">20</ram:BasisPeriodMeasure>' +
+        '<ram:BasisAmount>500.00</ram:BasisAmount>' +
+        '<ram:CalculationPercent>2</ram:CalculationPercent>' +
+        '<ram:ActualDiscountAmount>10.00</ram:ActualDiscountAmount>' +
+      '</ram:ApplicableTradePaymentDiscountTerms>' +
+    '</ram:SpecifiedTradePaymentTerms>');
+  try
+    Assert.AreEqual(2, Integer(desc.PaymentTermsList.Count));
+
+    Assert.AreEqual<Integer>(10, desc.PaymentTermsList[0].DueDays.Value);
+    Assert.AreEqual<Currency>(2, desc.PaymentTermsList[0].Percentage.Value);
+    Assert.IsFalse(desc.PaymentTermsList[0].ActualAmount.HasValue, 'BG-X-44 der 20-Tage-Staffel an der 10-Tage-Staffel.');
+    Assert.IsFalse(desc.PaymentTermsList[0].BaseAmount.HasValue, 'BG-X-44 der 20-Tage-Staffel an der 10-Tage-Staffel.');
+    Assert.IsTrue(desc.PaymentTermsList[0].PartialPaymentAmount.HasValue, 'PartialPaymentAmount fehlt.');
+    Assert.AreEqual<Currency>(100.00, desc.PaymentTermsList[0].PartialPaymentAmount.Value);
+    Assert.AreEqual(EncodeDate(2026, 12, 31), desc.PaymentTermsList[0].DueDate.Value);
+
+    Assert.AreEqual<Integer>(20, desc.PaymentTermsList[1].DueDays.Value);
+    Assert.AreEqual<Currency>(2, desc.PaymentTermsList[1].Percentage.Value);
+    Assert.IsTrue(desc.PaymentTermsList[1].ActualAmount.HasValue, 'ActualDiscountAmount aus BG-X-44 fehlt.');
+    Assert.AreEqual<Currency>(10.00, desc.PaymentTermsList[1].ActualAmount.Value);
+    Assert.AreEqual<Currency>(500.00, desc.PaymentTermsList[1].BaseAmount.Value);
+    Assert.IsFalse(desc.PaymentTermsList[1].PartialPaymentAmount.HasValue);
   finally
     desc.Free;
   end;
