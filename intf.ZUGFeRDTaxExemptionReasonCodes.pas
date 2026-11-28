@@ -204,6 +204,15 @@ type
     VATEX_EU_132_1Q,
 
     /// <summary>
+    /// Exempt based on article 135, section 1 of Council Directive 2006/112/EC
+    /// </summary>
+    /// <remarks>
+    /// Exemptions for other activities, e.g. insurance and reinsurance transactions, granting and negotiation of credit, financial services and the letting of immovable property.
+    /// </remarks>
+    [EnumStringValue('VATEX-EU-135-1')]
+    VATEX_EU_135_1,
+
+    /// <summary>
     /// Exempt based on article 143 of Council Directive 2006/112/EC
     /// </summary>
     /// <remarks>
@@ -779,6 +788,7 @@ begin
   Map(VATEX_EU_132_1O,        'VATEX-EU-132-1O');
   Map(VATEX_EU_132_1P,        'VATEX-EU-132-1P');
   Map(VATEX_EU_132_1Q,        'VATEX-EU-132-1Q');
+  Map(VATEX_EU_135_1,         'VATEX-EU-135-1');
   Map(VATEX_EU_143,           'VATEX-EU-143');
   Map(VATEX_EU_143_1A,        'VATEX-EU-143-1A');
   Map(VATEX_EU_143_1B,        'VATEX-EU-143-1B');

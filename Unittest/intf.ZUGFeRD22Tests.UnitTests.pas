@@ -284,6 +284,8 @@ type
     [Test]
     procedure TestInvoiceExemptions;
     [Test]
+    procedure TestTaxExemptionReasonCodeMapping;
+    [Test]
     [TestCase('Standard', 'S')]
     [TestCase('Exempt', 'E')]
     [TestCase('ReverseCharge', 'AE')]
@@ -5955,6 +5957,24 @@ begin
     end;
   finally
     desc.Free;
+  end;
+end;
+
+procedure TZUGFeRD22Tests.TestTaxExemptionReasonCodeMapping;
+var
+  code: TZUGFeRDTaxExemptionReasonCodes;
+  codeText: string;
+begin
+  // VATEX-EU-135-1 fehlte im Mapping und wurde als Unknown gelesen
+  Assert.AreEqual(TZUGFeRDTaxExemptionReasonCodes.VATEX_EU_135_1,
+    TEnumExtensions<TZUGFeRDTaxExemptionReasonCodes>.StringToEnum('VATEX-EU-135-1'));
+
+  // Jeder Wert muss ueber seinen Code verlustfrei hin und zurueck gehen
+  for code := Low(TZUGFeRDTaxExemptionReasonCodes) to Pred(TZUGFeRDTaxExemptionReasonCodes.Unknown) do
+  begin
+    codeText := TEnumExtensions<TZUGFeRDTaxExemptionReasonCodes>.EnumToString(code);
+    Assert.AreNotEqual('Unknown', codeText);
+    Assert.AreEqual(code, TEnumExtensions<TZUGFeRDTaxExemptionReasonCodes>.StringToEnum(codeText), codeText);
   end;
 end;
 
