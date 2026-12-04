@@ -1,0 +1,113 @@
+# Zahlungsziele in CII-XRechnung
+
+## Writer-Vertrag
+
+`TZUGFeRDInvoiceDescriptor23CIIWriter` schreibt für das Profil `XRechnung` genau
+einen Zahlungsbedingungsblock. Für dessen `DueDateDateTime` (BT-9) gilt:
+
+- Das erste datierte Zahlungsziel ohne `PaymentTermsType` hat Vorrang. Ein leerer
+  Typ bezeichnet im vorhandenen Modell eine normale Zahlungsbedingung, während
+  `Skonto` und `Verzug` ausdrücklich typisiert sind.
+- Die Position dieses Nettoziels in `PaymentTermsList` ist gegenüber Skonto- und
+  Verzugsbedingungen unerheblich. Bei mehreren datierten Nettozielen bleibt ihre
+  Listenreihenfolge maßgeblich; der Writer sortiert keine Zahlungspläne.
+- Ohne datiertes Nettoziel bleibt das erste ausdrücklich gesetzte `DueDate`
+  maßgeblich. Das erhält auch den Vertrag mit dem bestehenden Reader, der das
+  gemeinsame BT-9 an einem Skonto-Eintrag ablegt. Ein typisierter Eintrag allein
+  beweist deshalb nicht, dass sein `DueDate` ein Skontodatum ist.
+- Fehlt jedes `DueDate`, wird BT-9 ausgelassen. Weder Rechnungsdatum plus
+  `DueDays` noch `MaturityDate` dienen als Ersatzdatum.
+- `Percentage = 0` macht einen typisierten Skonto-Eintrag nicht zum Nettoziel.
+- EXTENDED behält die einzelnen Zahlungsbedingungsblöcke einschließlich ihrer
+  jeweiligen `DueDate`- und strukturierten `MaturityDate`-Angaben. Andere Profile,
+  UBL und ältere Writer-Versionen werden durch diese Auswahl nicht geändert.
+
+Fachliche Grundlage: Die [Spezifikation XRechnung 3.0.2, Abschnitt 11.1,
+BT-9 und BT-20](https://xeinkauf.de/app/uploads/2024/07/302-XRechnung-2024-06-20.pdf)
+definiert BT-9 als Nettofälligkeit, bei Teilzahlungen als ersten Zahlungstermin.
+Skontostaffeln werden separat in BT-20 beschrieben. BR-CO-25 verlangt bei positivem
+Zahlbetrag BT-9 oder BT-20, nicht grundsätzlich beide Angaben.
+
+## Reader-Befund
+
+`TestPaymentTermsReaderSharedDueDateContract` verwendet fest vorgegebenes XML,
+das nicht vom Writer erzeugt wird. Die wesentlichen Eingabewerte sind:
+
+```xml
+<ram:IssueDateTime>
+  <udt:DateTimeString format="102">20261110</udt:DateTimeString>
+</ram:IssueDateTime>
+<!-- Im ApplicableHeaderTradeSettlement: -->
+<ram:SpecifiedTradePaymentTerms>
+  <ram:Description>#SKONTO#TAGE=34#PROZENT=2.00#BASISBETRAG=70.54#
+</ram:Description>
+  <ram:DueDateDateTime>
+    <udt:DateTimeString format="102">20261230</udt:DateTimeString>
+  </ram:DueDateDateTime>
+</ram:SpecifiedTradePaymentTerms>
+```
+
+Der aktuelle Reader liefert einen Eintrag mit `PaymentTermsType = Skonto`,
+`DueDays = 34`, `Percentage = 2`, `BaseAmount = 70.54` und
+`DueDate = 30.12.2026`. `MaturityDate` bleibt leer. Er erzeugt keinen Netto-Eintrag
+und berechnet nicht den 14.12.2026 aus BT-2 plus 34 Tagen.
+
+Die Varianten im selben Test belegen:
+
+- Bei zwei Skontostaffeln erhält ausschließlich die erste das gemeinsame BT-9.
+  Die zweite behält ihre eigene Tageszahl und ihren Prozentsatz, ohne `DueDate`.
+- `PROZENT=0.00` bleibt eine ausdrücklich typisierte Skontostaffel mit vorhandenem
+  Prozentwert null. Das ist keine gesicherte Kennzeichnung eines Nettoziels.
+- Bei EXTENDED mit passendem strukturiertem Skontoblock bleiben
+  `BasisDateTime = 14.12.2026` als `MaturityDate` und `ActualDiscountAmount = 1.41`
+  erhalten, unabhängig vom übergeordneten `DueDate = 30.12.2026`.
+
+`TryReadXRechnungPaymentTerms` wird nicht nach Profil begrenzt aufgerufen: Sobald
+ein Zahlungsblock `#SKONTO#` oder `#VERZUG#` enthält, verarbeitet die Funktion alle
+Zahlungsblöcke. Blöcke ohne solche Zeilen werden über `ReadStructuredPaymentTerm`
+eingelesen. Strukturierte Zusatzangaben werden durch `MergeStructuredPaymentTerm`
+anhand von Typ sowie gegebenenfalls Prozentsatz und Tageszahl zugeordnet.
+Die bestehenden Tests für separate Netto-Blöcke und gleichprozentige Staffeln mit
+verschiedenen Tageszahlen prüfen diese EXTENDED-Fälle zusätzlich.
+
+## Korrekturempfehlung für einen separaten Reader-Auftrag
+
+Für CII-XRechnung ist ein eigener, untypisierter Netto-Eintrag mit dem ausdrücklich
+gelesenen BT-9 fachlich eindeutiger als dessen Zuordnung zur ersten Skontostaffel.
+Die Skontoeinträge sollten ihre typisierten Konditionen behalten, ohne das gemeinsame
+Netto-Datum als eigenes Fälligkeitsdatum zu tragen. Ohne BT-9 darf kein Netto-Datum
+erfunden werden. Die automatische Berechnung einer Skontofälligkeit aus BT-2 und
+`TAGE` ist eine separate fachliche Entscheidung, nicht Teil dieser Trennung.
+
+Das wäre jedoch eine beobachtbare Vertragsänderung, keine transparente Korrektur:
+Listenanzahl und gegebenenfalls Indizes ändern sich; Aufrufer, die BT-9 bisher vom
+ersten Skonto-Eintrag lesen, müssten den untypisierten Netto-Eintrag auswählen.
+Vor einer Freigabe müssen Eintragsreihenfolge, Zuordnung des Freitextes und die
+Umstellung der bisherigen Vertrags-Tests ausdrücklich festgelegt werden.
+Das gemeinsame Datum sollte nicht zusätzlich an jeder Skontostaffel dupliziert werden.
+
+Die Umstellung muss profilbezogen erfolgen. Eine pauschale Aufteilung sämtlicher
+Blöcke mit `#SKONTO#` würde auch EXTENDED betreffen und könnte dort blockbezogene
+Fälligkeiten, Teilzahlungen sowie BG-X-44/BG-X-45 falsch zuordnen. Die strukturierte
+EXTENDED-Semantik und das Matching nach Typ, Prozentsatz und Tageszahl müssen
+erhalten bleiben. Insbesondere darf eine Nullprozent-Staffel nicht stillschweigend
+in ein Nettoziel umgedeutet werden.
+
+Diese Empfehlung ist nicht im Reader umgesetzt. Die Charakterisierungstests
+dokumentieren dessen aktuellen Vertrag, nicht den gewünschten Folgevertrag.
+
+## Prüfumfang
+
+- `TestPaymentTermsWriterNetDueDate`: direkte XML-Assertions für Skonto vor Netto,
+  Netto vor Skonto, Nullprozent-Skonto sowie beide Reihenfolgen in EXTENDED.
+- `TestPaymentTermsWriterWithoutNetDueDate`: erstes explizites Datum ohne datiertes
+  Nettoziel und Auslassung bei fehlenden Datumsangaben trotz `DueDays`/`MaturityDate`.
+- `TestPaymentTermsReaderSharedDueDateContract`: vier unabhängig definierte
+  Reader-Eingaben. Die reduzierte XML-Hülle ist eine Parser-Fixture, kein Nachweis
+  einer fachlich und schematisch gültigen Gesamtrechnung.
+
+Win64/Debug, Delphi 11 und Delphi 13: jeweils 526 von 526 Tests erfolgreich;
+Quellkodierungs- und Count-Assertion-Prüfung: jeweils 101 Dateien ohne Befund.
+Die Gegenprobe mit unverändertem Writer meldet bei beiden XRechnung-Fällen mit
+Skonto zuerst `20261214` statt `20261230`; die anderen Fälle bestehen.
+Die Datumsentscheidung wird direkt im XML geprüft, nicht allein durch Roundtrips.
