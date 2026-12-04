@@ -29,6 +29,9 @@ DUnitX test or fixture name:
 
 ## Selecting tests
 
+Der Writer-Vertrag für BT-9 und die getrennte Reader-Analyse stehen in
+[PaymentTerms.md](PaymentTerms.md).
+
 The native DUnitX syntax uses colons: `--run:<qualified-name>`, `--xmlfile:<path>` and
 `--exitbehavior:Continue`. `--filter` and `--option=value` are not supported by the DUnitX
 version that ships with Delphi. The helper passes `--run` and closes stdin, so non-interactive
