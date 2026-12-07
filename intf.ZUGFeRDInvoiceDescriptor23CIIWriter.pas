@@ -1104,6 +1104,7 @@ begin
 
       var PaymentNotes: string := '';
       var FirstDueDate: ZUGFeRDNullable<TDateTime>;
+      var NetDueDate: ZUGFeRDNullable<TDateTime>;
 
       for var PaymentTerms: TZUGFeRDPaymentTerms in Descriptor.PaymentTermsList do
       begin
@@ -1130,7 +1131,13 @@ begin
         // there can only be one DueDate and we use the first we find
         if PaymentTerms.DueDate.HasValue and Not(FirstDueDate.HasValue) then
           FirstDueDate:= PaymentTerms.DueDate;
+        // BT-9 bezeichnet die Nettofälligkeit; Skonto und Verzug haben einen gesetzten PaymentTermsType.
+        if PaymentTerms.DueDate.HasValue and not PaymentTerms.PaymentTermsType.HasValue and not NetDueDate.HasValue then
+          NetDueDate := PaymentTerms.DueDate;
       end;
+      // Ohne eigenes Nettoziel bleibt das erste explizite DueDate erhalten, auch beim Lesen von #SKONTO# mit gemeinsamem BT-9.
+      if NetDueDate.HasValue then
+        FirstDueDate := NetDueDate;
       Writer.WriteStartElement('ram:SpecifiedTradePaymentTerms');
       Writer.WriteOptionalElementString('ram:Description', PaymentNotes);
       if FirstDueDate.HasValue then
