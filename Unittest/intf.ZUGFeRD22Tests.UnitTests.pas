@@ -251,13 +251,26 @@ type
     [TestCase('XRechnungDiscountFirst', '32,False,2')]
     [TestCase('XRechnungNetFirst', '32,True,2')]
     [TestCase('XRechnungZeroDiscountFirst', '32,False,0')]
+    [TestCase('ComfortDiscountFirst', '2,False,2')]
+    [TestCase('ComfortNetFirst', '2,True,2')]
+    [TestCase('ComfortZeroDiscountFirst', '2,False,0')]
     [TestCase('ExtendedDiscountFirst', '4,False,2')]
     [TestCase('ExtendedNetFirst', '4,True,2')]
     procedure TestPaymentTermsWriterNetDueDate(profileOrd: Integer; netFirst: Boolean; discountPercent: Integer);
     [Test]
-    [TestCase('ExplicitDate', 'True')]
-    [TestCase('NoDate', 'False')]
-    procedure TestPaymentTermsWriterWithoutNetDueDate(hasDueDate: Boolean);
+    [TestCase('ExplicitDate', '32,True')]
+    [TestCase('NoDate', '32,False')]
+    [TestCase('ComfortExplicitDate', '2,True')]
+    [TestCase('ComfortNoDate', '2,False')]
+    procedure TestPaymentTermsWriterWithoutNetDueDate(profileOrd: Integer; hasDueDate: Boolean);
+    [Test]
+    [TestCase('NoTerms', '0')]
+    [TestCase('Descriptions', '1')]
+    [TestCase('NetDatesOnly', '2')]
+    [TestCase('MandateOnly', '3')]
+    [TestCase('MandateAndDescriptions', '4')]
+    [TestCase('EmptyAndStructuredOnly', '5')]
+    procedure TestComfortPaymentTermsContent(variant: Integer);
     [Test]
     [TestCase('SingleDiscount', '0')]
     [TestCase('MultipleDiscounts', '1')]
@@ -5010,14 +5023,22 @@ begin
     xmlDocument := ParseInvoiceXml(SaveInvoiceToXml(invoice, TZUGFeRDProfile(profileOrd)));
     termsNodes := xmlDocument.selectNodes('//*[local-name()="ApplicableHeaderTradeSettlement"]/*[local-name()="SpecifiedTradePaymentTerms"]');
     dueDateNodes := xmlDocument.selectNodes('//*[local-name()="SpecifiedTradePaymentTerms"]/*[local-name()="DueDateDateTime"]/*[local-name()="DateTimeString"]');
-    if TZUGFeRDProfile(profileOrd) = TZUGFeRDProfile.XRechnung then
+    if TZUGFeRDProfile(profileOrd) in [TZUGFeRDProfile.XRechnung, TZUGFeRDProfile.Comfort] then
     begin
       Assert.AreEqual(1, Integer(termsNodes.length));
-      Assert.AreEqual(1, Integer(dueDateNodes.length), 'XRechnung darf nur ein BT-9 schreiben.');
+      Assert.AreEqual(1, Integer(dueDateNodes.length), 'EN16931 darf nur ein BT-9 schreiben.');
       Assert.AreEqual('20261230', dueDateNodes[0].text, 'BT-9 muss das Nettoziel unabhängig von der Reihenfolge verwenden.');
       Assert.AreEqual('102', dueDateNodes[0].attributes.getNamedItem('format').text);
-      Assert.IsTrue(ChildNodeText(termsNodes[0], 'Description').Contains(
-        '#SKONTO#TAGE=34#PROZENT=' + IntToStr(discountPercent) + '.00#BASISBETRAG=70.54#'));
+      if TZUGFeRDProfile(profileOrd) = TZUGFeRDProfile.XRechnung then
+        Assert.IsTrue(ChildNodeText(termsNodes[0], 'Description').Contains(
+          '#SKONTO#TAGE=34#PROZENT=' + IntToStr(discountPercent) + '.00#BASISBETRAG=70.54#'))
+      else
+      begin
+        Assert.IsTrue(ChildNodeText(termsNodes[0], 'Description').Contains('Discount'));
+        Assert.IsTrue(ChildNodeText(termsNodes[0], 'Description').Contains('Net'));
+        Assert.IsFalse(ChildNodeText(termsNodes[0], 'Description').Contains('#SKONTO#'));
+        Assert.AreEqual(0, Integer(termsNodes[0].selectNodes('./*[local-name()="ApplicableTradePaymentDiscountTerms"]').length));
+      end;
     end
     else
     begin
@@ -5038,7 +5059,7 @@ begin
 end;
 
 // Ohne separat datiertes Nettoziel bleibt der bestehende Vertrag erhalten; kein Datum wird berechnet.
-procedure TZUGFeRD22Tests.TestPaymentTermsWriterWithoutNetDueDate(hasDueDate: Boolean);
+procedure TZUGFeRD22Tests.TestPaymentTermsWriterWithoutNetDueDate(profileOrd: Integer; hasDueDate: Boolean);
 var
   invoice: TZUGFeRDInvoiceDescriptor;
   xmlDocument: IXMLDOMDocument2;
@@ -5064,7 +5085,7 @@ begin
       invoice.PaymentTermsList[2].DueDate := EncodeDate(2027, 1, 15);
     end;
 
-    xmlDocument := ParseInvoiceXml(SaveInvoiceToXml(invoice, TZUGFeRDProfile.XRechnung));
+    xmlDocument := ParseInvoiceXml(SaveInvoiceToXml(invoice, TZUGFeRDProfile(profileOrd)));
     dueDateNodes := xmlDocument.selectNodes('//*[local-name()="SpecifiedTradePaymentTerms"]/*[local-name()="DueDateDateTime"]/*[local-name()="DateTimeString"]');
     if hasDueDate then
     begin
@@ -5073,6 +5094,88 @@ begin
     end
     else
       Assert.AreEqual(0, Integer(dueDateNodes.length), 'Weder DueDays noch MaturityDate dürfen ein BT-9 erfinden.');
+  finally
+    invoice.Free;
+  end;
+end;
+
+// CII-SR-452/453 begrenzen die XML-Ausgabe, nicht die Liste des Aufrufers; leere Blöcke entfallen.
+procedure TZUGFeRD22Tests.TestComfortPaymentTermsContent(variant: Integer);
+var
+  invoice: TZUGFeRDInvoiceDescriptor;
+  xmlDocument: IXMLDOMDocument2;
+  termsNodes: IXMLDOMNodeList;
+  firstTerm: TZUGFeRDPaymentTerms;
+  termCount: Integer;
+  xml: string;
+begin
+  invoice := TZUGFeRDInvoiceProvider.CreateInvoice;
+  try
+    invoice.ClearTradePaymentTerms;
+    invoice.PaymentMeans.SEPAMandateReference := '';
+    case variant of
+      1, 4:
+      begin
+        invoice.AddTradePaymentTerms('Discount #1 & agreed terms');
+        invoice.AddTradePaymentTerms('');
+        invoice.AddTradePaymentTerms('Net <30 days>');
+      end;
+      2:
+      begin
+        invoice.AddTradePaymentTerms('');
+        invoice.PaymentTermsList[0].DueDate := EncodeDate(2026, 12, 30);
+        invoice.AddTradePaymentTerms('');
+        invoice.PaymentTermsList[1].DueDate := EncodeDate(2027, 1, 15);
+      end;
+      5:
+      begin
+        invoice.AddTradePaymentTerms('   ');
+        invoice.AddTradePaymentTerms('');
+        invoice.PaymentTermsList[1].PaymentTermsType := TZUGFeRDPaymentTermsType.Skonto;
+        invoice.PaymentTermsList[1].DueDays := 34;
+        invoice.PaymentTermsList[1].Percentage := Currency(2);
+        invoice.PaymentTermsList[1].MaturityDate := EncodeDate(2026, 12, 14);
+      end;
+    end;
+    if variant in [3, 4] then
+      invoice.PaymentMeans.SEPAMandateReference := 'MANDATE-123';
+    termCount := Integer(invoice.PaymentTermsList.Count);
+    firstTerm := nil;
+    if termCount > 0 then
+      firstTerm := invoice.PaymentTermsList[0];
+
+    xml := SaveInvoiceToXml(invoice, TZUGFeRDProfile.Comfort);
+    Assert.AreEqual(termCount, Integer(invoice.PaymentTermsList.Count), 'Schreiben darf die Eingabeliste nicht ersetzen.');
+    if termCount > 0 then
+      Assert.IsTrue(firstTerm = invoice.PaymentTermsList[0], 'Die Identität der Zahlungsbedingungen bleibt erhalten.');
+    Assert.AreEqual(xml, SaveInvoiceToXml(invoice, TZUGFeRDProfile.Comfort), 'Wiederholtes Schreiben muss dieselbe Ausgabe erzeugen.');
+    xmlDocument := ParseInvoiceXml(xml);
+    termsNodes := xmlDocument.selectNodes('//*[local-name()="ApplicableHeaderTradeSettlement"]/*[local-name()="SpecifiedTradePaymentTerms"]');
+    if variant in [0, 5] then
+      Assert.AreEqual(0, Integer(termsNodes.length))
+    else
+    begin
+      Assert.AreEqual(1, Integer(termsNodes.length));
+      if variant in [1, 4] then
+      begin
+        Assert.AreEqual(1, Integer(termsNodes[0].selectNodes('./*[local-name()="Description"]').length));
+        Assert.AreEqual('Discount #1 & agreed terms' + #10 + 'Net <30 days>', ChildNodeText(termsNodes[0], 'Description'));
+        Assert.AreEqual('Discount #1 & agreed terms', invoice.PaymentTermsList[0].Description);
+      end
+      else
+        Assert.AreEqual(0, Integer(termsNodes[0].selectNodes('./*[local-name()="Description"]').length));
+      if variant = 2 then
+      begin
+        Assert.AreEqual('20261230', ChildNodeText(termsNodes[0], 'DueDateDateTime'));
+        Assert.AreEqual(EncodeDate(2027, 1, 15), invoice.PaymentTermsList[1].DueDate.Value);
+      end
+      else
+        Assert.AreEqual(0, Integer(termsNodes[0].selectNodes('./*[local-name()="DueDateDateTime"]').length));
+      if variant in [3, 4] then
+        Assert.AreEqual('MANDATE-123', ChildNodeText(termsNodes[0], 'DirectDebitMandateID'))
+      else
+        Assert.AreEqual(0, Integer(termsNodes[0].selectNodes('./*[local-name()="DirectDebitMandateID"]').length));
+    end;
   finally
     invoice.Free;
   end;

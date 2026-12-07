@@ -1155,6 +1155,50 @@ begin
       Writer.WriteEndElement();  // !ram:SpecifiedTradePaymentTerms
     end;
 
+    TZUGFeRDProfile.Comfort:
+    begin
+      // EN16931 CII-SR-452/453: höchstens ein Zahlungsbedingungsblock mit einer Beschreibung.
+      // https://github.com/ConnectingEurope/eInvoicing-EN16931/blob/master/cii/schematron/CII/EN16931-CII-syntax.sch
+      // Nur die Ausgabe zusammenführen; die Liste und strukturierte Konditionen des Aufrufers bleiben erhalten.
+      var PaymentNotes: string := '';
+      var FirstDueDate: ZUGFeRDNullable<TDateTime>;
+      var NetDueDate: ZUGFeRDNullable<TDateTime>;
+      var MandateReference: string := '';
+      for var PaymentTerms: TZUGFeRDPaymentTerms in Descriptor.PaymentTermsList do
+      begin
+        // Comfort übernimmt Freitext unverändert und erzeugt keine XRechnungs-Skontocodierung.
+        if Trim(PaymentTerms.Description) <> '' then
+        begin
+          if PaymentNotes <> '' then
+            PaymentNotes := PaymentNotes + #13#10;
+          PaymentNotes := PaymentNotes + PaymentTerms.Description;
+        end;
+        if PaymentTerms.DueDate.HasValue and not FirstDueDate.HasValue then
+          FirstDueDate := PaymentTerms.DueDate;
+        if PaymentTerms.DueDate.HasValue and not PaymentTerms.PaymentTermsType.HasValue and not NetDueDate.HasValue then
+          NetDueDate := PaymentTerms.DueDate;
+      end;
+      // BT-9 bevorzugt das Nettoziel. Ohne eigenes Nettoziel bleibt das erste explizite DueDate erhalten:
+      // Der Reader kann das gemeinsame BT-9 an einem typisierten Skontoeintrag ablegen.
+      if NetDueDate.HasValue then
+        FirstDueDate := NetDueDate;
+      if Descriptor.PaymentMeans <> nil then
+        MandateReference := Descriptor.PaymentMeans.SEPAMandateReference;
+      if (PaymentNotes <> '') or FirstDueDate.HasValue or (Trim(MandateReference) <> '') then
+      begin
+        Writer.WriteStartElement('ram:SpecifiedTradePaymentTerms');
+        Writer.WriteOptionalElementString('ram:Description', PaymentNotes);
+        if FirstDueDate.HasValue then
+        begin
+          Writer.WriteStartElement('ram:DueDateDateTime');
+          _writeElementWithAttribute(Writer, 'udt:DateTimeString', 'format', '102', _formatDate(FirstDueDate.Value));
+          Writer.WriteEndElement(); // !ram:DueDateDateTime
+        end;
+        Writer.WriteOptionalElementString('ram:DirectDebitMandateID', MandateReference);
+        Writer.WriteEndElement(); // !ram:SpecifiedTradePaymentTerms
+      end;
+    end;
+
     TZUGFeRDProfile.Extended:
     begin
       for var PaymentTerms: TZUGFeRDPaymentTerms in Descriptor.PaymentTermsList do
