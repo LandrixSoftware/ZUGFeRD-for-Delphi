@@ -305,6 +305,8 @@ type
     [Test]
     procedure TestTaxExemptionReasonCodeMapping;
     [Test]
+    procedure TestAddedCodeListEntries;
+    [Test]
     [TestCase('Standard', 'S')]
     [TestCase('Exempt', 'E')]
     [TestCase('ReverseCharge', 'AE')]
@@ -6197,6 +6199,19 @@ begin
   finally
     desc.Free;
   end;
+end;
+
+procedure TZUGFeRD22Tests.TestAddedCodeListEntries;
+begin
+  // UN/ECE Rec 20: Ster und Cord für geschichtetes Brennholz
+  Assert.AreEqual(TZUGFeRDQuantityCodes.G26, TEnumExtensions<TZUGFeRDQuantityCodes>.StringToEnum('G26'));
+  Assert.AreEqual('G26', TEnumExtensions<TZUGFeRDQuantityCodes>.EnumToString(TZUGFeRDQuantityCodes.G26));
+  Assert.AreEqual(TZUGFeRDQuantityCodes.M68, TEnumExtensions<TZUGFeRDQuantityCodes>.StringToEnum('M68'));
+  Assert.AreEqual('M68', TEnumExtensions<TZUGFeRDQuantityCodes>.EnumToString(TZUGFeRDQuantityCodes.M68));
+
+  // UNTDID 1153: Chargen-/Losnummer
+  Assert.AreEqual(TZUGFeRDReferenceTypeCodes.BT, TEnumExtensions<TZUGFeRDReferenceTypeCodes>.StringToEnum('BT'));
+  Assert.AreEqual('BT', TEnumExtensions<TZUGFeRDReferenceTypeCodes>.EnumToString(TZUGFeRDReferenceTypeCodes.BT));
 end;
 
 procedure TZUGFeRD22Tests.TestTaxExemptionReasonCodeMapping;

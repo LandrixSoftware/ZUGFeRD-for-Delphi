@@ -165,6 +165,11 @@ type
     BO,
 
     /// <summary>
+    /// Chargennummer / Losnummer
+    /// </summary>
+    BT,
+
+    /// <summary>
     /// Vertragsnummer (Käufer)
     ///
     /// Referenznummer vergeben vom Käufer für einen Vertrag (z.B. Abkommennummer)
@@ -291,6 +296,7 @@ begin
   Map(AWR,     'AWR');
   Map(BA,      'BA');
   Map(BO,      'BO');
+  Map(BT,      'BT');
   Map(BC,      'BC');
   Map(CD,      'CD');
   Map(DL,      'DL');

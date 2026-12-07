@@ -1003,6 +1003,20 @@ type
     /// </summary>
     L94,
 
+    /// <summary>
+    /// Ster (Raummeter)
+    ///
+    /// Volumeneinheit für geschichtetes Brennholz: ein Kubikmeter Scheitholz einschließlich Zwischenräumen.
+    /// </summary>
+    G26,
+
+    /// <summary>
+    /// Cord (128 ft³)
+    ///
+    /// Volumeneinheit für geschichtetes Brennholz: 128 Kubikfuß, etwa 3,62 Kubikmeter.
+    /// </summary>
+    M68,
+
 
     /// <summary>
     /// Unknown value
@@ -1197,6 +1211,8 @@ begin
   Map(XVA,     'XVA');
   Map(XVI,     'XVI');
   Map(L94,     'L94');
+  Map(G26,     'G26');
+  Map(M68,     'M68');
   Map(Unknown, 'Unknown');
 {.MapEnd}
   // define older ZUGFeRD 2 mappings
