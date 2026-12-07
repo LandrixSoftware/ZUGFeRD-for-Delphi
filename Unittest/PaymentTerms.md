@@ -19,8 +19,10 @@ einen Zahlungsbedingungsblock. Für dessen `DueDateDateTime` (BT-9) gilt:
   `DueDays` noch `MaturityDate` dienen als Ersatzdatum.
 - `Percentage = 0` macht einen typisierten Skonto-Eintrag nicht zum Nettoziel.
 - EXTENDED behält die einzelnen Zahlungsbedingungsblöcke einschließlich ihrer
-  jeweiligen `DueDate`- und strukturierten `MaturityDate`-Angaben. Andere Profile,
-  UBL und ältere Writer-Versionen werden durch diese Auswahl nicht geändert.
+  jeweiligen `DueDate`- und strukturierten `MaturityDate`-Angaben. Andere Profile
+  und ältere Writer-Versionen werden durch diese Auswahl nicht geändert.
+- Der UBL-Writer wählt `cbc:DueDate` (BT-9) nach derselben Regel: erst das
+  datierte Nettoziel, sonst das erste explizite `DueDate`.
 
 Fachliche Grundlage: Die [Spezifikation XRechnung 3.0.2, Abschnitt 11.1,
 BT-9 und BT-20](https://xeinkauf.de/app/uploads/2024/07/302-XRechnung-2024-06-20.pdf)
@@ -105,6 +107,8 @@ dokumentieren dessen aktuellen Vertrag, nicht den gewünschten Folgevertrag.
 - `TestPaymentTermsReaderSharedDueDateContract`: vier unabhängig definierte
   Reader-Eingaben. Die reduzierte XML-Hülle ist eine Parser-Fixture, kein Nachweis
   einer fachlich und schematisch gültigen Gesamtrechnung.
+- `TestPaymentTermsNetDueDateIsBT9` (UBL): Skonto vor Netto, Netto vor Skonto und
+  nur typisierte Einträge; genau ein `cbc:DueDate`.
 
 Win64/Debug, Delphi 11 und Delphi 13: jeweils 526 von 526 Tests erfolgreich;
 Quellkodierungs- und Count-Assertion-Prüfung: jeweils 101 Dateien ohne Befund.

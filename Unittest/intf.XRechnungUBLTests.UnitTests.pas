@@ -59,6 +59,11 @@ type
     [Test]
     procedure TestSpecialUnitCodes;
     [Test]
+    [TestCase('DiscountFirst', '0,20261230')]
+    [TestCase('NetFirst', '1,20261230')]
+    [TestCase('OnlyTypedTerms', '2,20261214')]
+    procedure TestPaymentTermsNetDueDateIsBT9(variant: Integer; const expectedDueDate: string);
+    [Test]
     procedure TestPriceBaseQuantityUnitCodeIsRead;
     [Test]
     procedure TestMissingPriceBaseQuantityUnitCodeRemainsEmpty;
@@ -475,6 +480,52 @@ begin
     finally
       ms.Free;
     end;
+  finally
+    desc.Free;
+  end;
+end;
+
+// BT-9 ist die Nettofälligkeit: ein Skontodatum vor dem Nettoziel darf es nicht verdrängen.
+procedure TXRechnungUBLTests.TestPaymentTermsNetDueDateIsBT9(variant: Integer; const expectedDueDate: string);
+var
+  desc: TZUGFeRDInvoiceDescriptor;
+  stream: TStringStream;
+  content, expected: string;
+begin
+  desc := TZUGFeRDInvoiceProvider.CreateInvoice;
+  try
+    desc.InvoiceDate := EncodeDate(2026, 11, 10);
+    desc.ClearTradePaymentTerms;
+    desc.AddTradePaymentTerms('Discount');
+    desc.PaymentTermsList[0].PaymentTermsType := TZUGFeRDPaymentTermsType.Skonto;
+    desc.PaymentTermsList[0].DueDate := EncodeDate(2026, 12, 14);
+    desc.PaymentTermsList[0].DueDays := 34;
+    desc.PaymentTermsList[0].Percentage := Currency(2);
+    if variant = 2 then
+    begin
+      desc.AddTradePaymentTerms('Penalty');
+      desc.PaymentTermsList[1].PaymentTermsType := TZUGFeRDPaymentTermsType.Verzug;
+      desc.PaymentTermsList[1].DueDate := EncodeDate(2027, 1, 15);
+    end
+    else
+    begin
+      desc.AddTradePaymentTerms('Net');
+      desc.PaymentTermsList[1].DueDate := EncodeDate(2026, 12, 30);
+      if variant = 1 then
+        desc.PaymentTermsList.Exchange(0, 1);
+    end;
+
+    stream := TStringStream.Create('', TEncoding.UTF8);
+    try
+      desc.Save(stream, TZUGFeRDVersion.Version23, TZUGFeRDProfile.XRechnung, TZUGFeRDFormats.UBL);
+      content := stream.DataString;
+    finally
+      stream.Free;
+    end;
+
+    expected := '<cbc:DueDate>' + Copy(expectedDueDate, 1, 4) + '-' + Copy(expectedDueDate, 5, 2) + '-' + Copy(expectedDueDate, 7, 2) + '</cbc:DueDate>';
+    Assert.IsTrue(content.Contains(expected), 'BT-9 erwartet: ' + expected);
+    Assert.AreEqual(content.IndexOf('<cbc:DueDate>'), content.LastIndexOf('<cbc:DueDate>'), 'UBL darf nur ein BT-9 schreiben.');
   finally
     desc.Free;
   end;

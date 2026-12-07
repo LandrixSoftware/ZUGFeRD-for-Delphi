@@ -186,16 +186,29 @@ begin
   if isInvoice then
   begin
     // DueDate (BT-9) - cardinality 0..1
+    // BT-9 bezeichnet die Nettofälligkeit: Vorrang hat das erste datierte Zahlungsziel ohne
+    // PaymentTermsType (Skonto und Verzug sind typisiert). Ohne eigenes Nettoziel bleibt wie im
+    // CII-Writer das erste explizite DueDate maßgeblich.
     dueDateFound := false;
     for paymentTerms in Descriptor.PaymentTermsList do
     begin
-      if paymentTerms.DueDate.HasValue then
+      if paymentTerms.DueDate.HasValue and not paymentTerms.PaymentTermsType.HasValue then
       begin
         dueDate := paymentTerms.DueDate.Value;
         dueDateFound := true;
         Break;
       end;
     end;
+    if not dueDateFound then
+      for paymentTerms in Descriptor.PaymentTermsList do
+      begin
+        if paymentTerms.DueDate.HasValue then
+        begin
+          dueDate := paymentTerms.DueDate.Value;
+          dueDateFound := true;
+          Break;
+        end;
+      end;
     if dueDateFound then
       Writer.WriteElementString('cbc:DueDate', _formatDate(dueDate, false, true));
   end;
