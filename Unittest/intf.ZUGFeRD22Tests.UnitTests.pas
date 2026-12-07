@@ -366,6 +366,12 @@ type
     [Test]
     procedure TestNoBICIDForDebitorFinancialInstitution;
     [Test]
+    [TestCase('Comfort', '2,False')]
+    [TestCase('Extended', '4,True')]
+    [TestCase('XRechnung', '32,False')]
+    [TestCase('XRechnung1', '64,False')]
+    procedure TestDebitorAccountNameProfile(profileOrd: Integer; expectDebitorName: Boolean);
+    [Test]
     procedure TestBasisQuantityStandard;
     [Test]
     procedure TestBasisQuantityMultiple;
@@ -6830,6 +6836,39 @@ begin
     desc.Free;
   end;
 end; // !TestNoBICIDForDebitorFinancialInstitution()
+
+// CII-SR-382 verbietet den Debitor-Kontoinhaber in EN16931, nicht aber den Kreditor-Kontoinhaber (BT-85).
+procedure TZUGFeRD22Tests.TestDebitorAccountNameProfile(profileOrd: Integer; expectDebitorName: Boolean);
+var
+  invoice: TZUGFeRDInvoiceDescriptor;
+  xmlDocument: IXMLDOMDocument2;
+  debtorNode, creditorNode: IXMLDOMNode;
+begin
+  invoice := TZUGFeRDInvoiceProvider.CreateInvoice;
+  try
+    invoice.CreditorBankAccounts.Clear;
+    invoice.DebitorBankAccounts.Clear;
+    invoice.AddCreditorFinancialAccount('DE02120300000000202051', '', '', '', '', 'Creditor account holder');
+    invoice.AddDebitorFinancialAccount('DE02120300000000202052', '');
+    invoice.DebitorBankAccounts[0].Name := 'Debtor account holder';
+    invoice.PaymentMeans.TypeCode := TZUGFeRDPaymentMeansTypeCodes.SEPADirectDebit;
+
+    xmlDocument := ParseInvoiceXml(SaveInvoiceToXml(invoice, TZUGFeRDProfile(profileOrd)));
+    debtorNode := xmlDocument.selectSingleNode('//*[local-name()="PayerPartyDebtorFinancialAccount"]');
+    creditorNode := xmlDocument.selectSingleNode('//*[local-name()="PayeePartyCreditorFinancialAccount"]');
+    Assert.IsNotNull(debtorNode);
+    Assert.IsNotNull(creditorNode);
+    Assert.AreEqual('DE02120300000000202052', ChildNodeText(debtorNode, 'IBANID'));
+    Assert.AreEqual('Creditor account holder', ChildNodeText(creditorNode, 'AccountName'));
+    if expectDebitorName then
+      Assert.AreEqual('Debtor account holder', ChildNodeText(debtorNode, 'AccountName'))
+    else
+      Assert.AreEqual(0, Integer(debtorNode.selectNodes('./*[local-name()="AccountName"]').length), 'Der unzulässige Knoten muss fehlen, nicht nur sein Inhalt.');
+    Assert.AreEqual('Debtor account holder', invoice.DebitorBankAccounts[0].Name, 'Profilfilter dürfen das Rechnungsmodell nicht verändern.');
+  finally
+    invoice.Free;
+  end;
+end;
 
 procedure TZUGFeRD22Tests.TestBasisQuantityStandard;
 var

@@ -1024,7 +1024,9 @@ begin
 
       Writer.WriteStartElement('ram:PayerPartyDebtorFinancialAccount', ALL_PROFILES  - [TZUGFeRDProfile.Minimum]);
       Writer.WriteElementString('ram:IBANID', debitorAccount.IBAN);
-      Writer.WriteOptionalElementString('ram:AccountName', debitorAccount.Name, PROFILE_COMFORT_EXTENDED_XRECHNUNG);
+      // CII-SR-382: EN16931 erlaubt beim Debitor keinen AccountName; EXTENDED erlaubt ihn weiterhin.
+      // https://github.com/ConnectingEurope/eInvoicing-EN16931/blob/master/cii/schematron/CII/EN16931-CII-syntax.sch
+      Writer.WriteOptionalElementString('ram:AccountName', debitorAccount.Name, [TZUGFeRDProfile.Extended]);
       Writer.WriteOptionalElementString('ram:ProprietaryID', debitorAccount.ID);
       Writer.WriteEndElement(); // !PayerPartyDebtorFinancialAccount
 
