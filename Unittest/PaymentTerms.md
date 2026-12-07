@@ -1,4 +1,4 @@
-# Zahlungsziele in CII-XRechnung
+# Zahlungsziele in CII und UBL
 
 ## Writer-Vertrag
 
@@ -19,8 +19,8 @@ einen Zahlungsbedingungsblock. Für dessen `DueDateDateTime` (BT-9) gilt:
   `DueDays` noch `MaturityDate` dienen als Ersatzdatum.
 - `Percentage = 0` macht einen typisierten Skonto-Eintrag nicht zum Nettoziel.
 - EXTENDED behält die einzelnen Zahlungsbedingungsblöcke einschließlich ihrer
-  jeweiligen `DueDate`- und strukturierten `MaturityDate`-Angaben. Andere Profile
-  und ältere Writer-Versionen werden durch diese Auswahl nicht geändert.
+  jeweiligen `DueDate`- und strukturierten `MaturityDate`-Angaben. Ältere
+  Writer-Versionen werden durch diese Auswahl nicht geändert.
 - Der UBL-Writer wählt `cbc:DueDate` (BT-9) nach derselben Regel: erst das
   datierte Nettoziel, sonst das erste explizite `DueDate`.
 
@@ -29,6 +29,36 @@ BT-9 und BT-20](https://xeinkauf.de/app/uploads/2024/07/302-XRechnung-2024-06-20
 definiert BT-9 als Nettofälligkeit, bei Teilzahlungen als ersten Zahlungstermin.
 Skontostaffeln werden separat in BT-20 beschrieben. BR-CO-25 verlangt bei positivem
 Zahlbetrag BT-9 oder BT-20, nicht grundsätzlich beide Angaben.
+
+## CII-Comfort / EN16931
+
+Der CII-Writer schreibt für `Comfort` höchstens einen `SpecifiedTradePaymentTerms`-
+Block mit höchstens einer `Description`. Grundlage sind CII-SR-452 und CII-SR-453
+der [offiziellen EN16931-Prüfregeln](https://github.com/ConnectingEurope/eInvoicing-EN16931/blob/master/cii/schematron/CII/EN16931-CII-syntax.sch).
+Das Factur-X-1.09.2-Schema begrenzt den Block ebenfalls auf `0..1`, während
+EXTENDED mehrere Blöcke zulässt.
+
+- Nicht leere Beschreibungen werden in Listenreihenfolge mit Zeilenumbrüchen
+  verbunden. Ihre Inhalte einschließlich `#` bleiben erhalten; reine
+  Leerraumtexte werden ausgelassen.
+- BT-9 folgt derselben Datumsauswahl wie CII-XRechnung und UBL: erstes datiertes
+  Nettoziel, andernfalls erstes explizites `DueDate`. Weder `DueDays` noch
+  `MaturityDate` erzeugen ein Ersatzdatum. Bei mehreren Nettozielen gilt die
+  Listenreihenfolge, keine automatische Sortierung.
+- Die Mandatsreferenz wird einmal ausgegeben, auch ohne Zahlungsbedingungsliste.
+  Ohne Beschreibung, Datum und Mandatsreferenz entsteht kein leerer Block.
+- Die Liste und ihre Objekte werden beim Schreiben nicht verändert.
+- Strukturierte Skonto-/Verzugsfelder bleiben im Modell erhalten, werden im
+  Comfort-XML aber nicht ausgegeben und nicht automatisch in Text übersetzt.
+  Der Aufrufer muss solche Bedingungen in `Description` beschreiben. Insbesondere
+  erzeugt Comfort keine zusätzlichen `#SKONTO#`- oder `#VERZUG#`-Zeilen.
+- EXTENDED, die XRechnungs-Codierung, der UBL-Writer und die Reader bleiben
+  unabhängig von dieser Zusammenführung.
+
+`TestPaymentTermsWriterNetDueDate`, `TestPaymentTermsWriterWithoutNetDueDate`
+und `TestComfortPaymentTermsContent` prüfen das Writer-XML direkt: Reihenfolge,
+Nullprozent-Skonto, fehlendes Nettoziel, Textzusammenführung, XML-Sonderzeichen,
+Mandatsreferenz, leere Angaben und unveränderte Eingabeobjekte.
 
 ## Reader-Befund
 
