@@ -235,8 +235,12 @@ begin
   Result := true;
 end;
 
+// Liest ausdrücklich codierte Zahlungsstaffeln. In COMFORT bleiben BT-9 (Fälligkeitsdatum)
+// und der unveränderte BT-20 (Zahlungsbedingungen) in einem separaten, untypisierten Eintrag.
+// XRechnung und EXTENDED behalten die blockbezogene Zuordnung zum ersten Eintrag.
 function TryReadXRechnungPaymentTerms(invoice: TZUGFeRDInvoiceDescriptor; nodes : IXMLDOMNodeList): boolean;
 begin
+  var isComfort: Boolean := invoice.Profile = TZUGFeRDProfile.Comfort;
   // try to find if Payment Terms are given in #SKONTO# or #VERZUG# format in the description field
   Result:= false;
   for var i: Integer := 0 to nodes.length-1 do
@@ -266,7 +270,8 @@ begin
         for var Line in Lines do
         begin
           var TrimmedLine: string := Trim(Line);
-          if (Length(TrimmedLine)>0) and (TrimmedLine[1]='#') then
+          if (Length(TrimmedLine)>0) and (TrimmedLine[1]='#') and
+            (not isComfort or TrimmedLine.StartsWith('#SKONTO#TAGE=') or TrimmedLine.StartsWith('#VERZUG#TAGE=')) then
             Terms.Add(TrimmedLine)
           else // preserve text descriptions
             if Description='' then
@@ -294,7 +299,7 @@ begin
         for var Term in Terms do
         begin
           var paymentTerm : TZUGFeRDPaymentTerms := TZUGFeRDPaymentTerms.Create;
-          if first then
+          if first and not isComfort then
           begin
             // Angaben, die es je Block nur einmal gibt, am ersten Eintrag
             paymentTerm.Description:= Description;
@@ -318,9 +323,18 @@ begin
             if (Length(Parts)>=5) and (copy(Parts[4], 1, 12)='BASISBETRAG=') then
               paymentTerm.BaseAmount:= StrToCurrDef(copy(Parts[4], 13, Length(Parts[4])), 0, TFormatSettings.Invariant);
           end;
-          if not merged then
+          if not merged and not isComfort then
             merged := MergeStructuredPaymentTerm(paymentTerm, structured);
           invoice.PaymentTermsList.Add(paymentTerm);
+        end;
+        if isComfort then
+        begin
+          // Die Staffeln enthalten weder Text noch Nettofälligkeit. So schreibt COMFORT
+          // BT-20 (Zahlungsbedingungen) samt Originalzeilen und BT-9 (Fälligkeitsdatum) genau einmal.
+          var netTerm := TZUGFeRDPaymentTerms.Create;
+          invoice.PaymentTermsList.Add(netTerm);
+          netTerm.Description := structured.Description;
+          netTerm.DueDate := structured.DueDate;
         end;
       finally
         structured.Free;

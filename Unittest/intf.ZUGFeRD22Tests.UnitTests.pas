@@ -278,6 +278,16 @@ type
     [TestCase('StructuredExtended', '3')]
     procedure TestPaymentTermsReaderSharedDueDateContract(variant: Integer);
     [Test]
+    [TestCase('SingleWithBase', '1,True,True,2')]
+    [TestCase('SingleWithoutBase', '1,False,True,2')]
+    [TestCase('MultipleWithBase', '2,True,True,2')]
+    [TestCase('MultipleWithoutBase', '2,False,True,2')]
+    [TestCase('SingleWithoutDueDate', '1,True,False,2')]
+    [TestCase('MultipleWithoutDueDate', '2,False,False,2')]
+    [TestCase('ZeroPercentDiscount', '1,False,True,0')]
+    [TestCase('FreeTextOnly', '0,False,True,2')]
+    procedure TestComfortPaymentTermsReaderRoundtrip(tierCount: Integer; hasBaseAmount, hasDueDate: Boolean; percentage: Integer);
+    [Test]
     procedure TestPaymentTermsXRechnungStructuredEndsWithLineBreak;
     [Test]
     procedure TestPaymentTermsSingleCardinalityXRechnungStructured;
@@ -501,11 +511,12 @@ begin
   end;
 end;
 
-function ParseInvoiceXml(const xml: string): IXMLDOMDocument2;
+function ParseInvoiceXml(const xml: string; preserveWhitespace: Boolean = False): IXMLDOMDocument2;
 begin
   Result := CoDOMDocument60.Create;
   Result.async := False;
   Result.validateOnParse := False;
+  Result.preserveWhiteSpace := preserveWhitespace;
   Result.setProperty('SelectionLanguage', 'XPath');
   Assert.IsTrue(Result.loadXML(xml), 'Die erzeugte CII-Rechnung muss wohlgeformtes XML sein.');
 end;
@@ -5268,6 +5279,109 @@ begin
     end;
   finally
     stream.Free;
+  end;
+end;
+
+// Unabhängige XML-Eingabe: BT-9 (Fälligkeitsdatum) und BT-20 (Zahlungsbedingungen) gehören nicht zur ersten Skontostaffel.
+procedure TZUGFeRD22Tests.TestComfortPaymentTermsReaderRoundtrip(tierCount: Integer; hasBaseAmount, hasDueDate: Boolean; percentage: Integer);
+var
+  description, xml, dueDateXml: string;
+  stream: TStringStream;
+  invoice: TZUGFeRDInvoiceDescriptor;
+  xmlDocument: IXMLDOMDocument2;
+  termsNodes, descriptionNodes, dueDateNodes: IXMLDOMNodeList;
+  netTerm: TZUGFeRDPaymentTerms;
+begin
+  description := '  Payment & terms  ' + #10;
+  if tierCount > 0 then
+  begin
+    description := description + '#SKONTO#TAGE=34#PROZENT=' + IntToStr(percentage) + '.00#';
+    if hasBaseAmount then
+      description := description + 'BASISBETRAG=70.54#';
+    description := description + #10;
+  end;
+  if tierCount > 1 then
+    description := description + '#SKONTO#TAGE=40#PROZENT=1.00#' + #10;
+  // Weder normale Skontobeschreibungen noch andere mit # beginnende Zeilen sind strukturierte Staffeln.
+  description := description + '#REFERENCE#TAGE=7#PROZENT=9.00#' + #10 +
+    '2% discount within 14 days; the marker #SKONTO# in this sentence is not a payment term.  ';
+  dueDateXml := '';
+  if hasDueDate then
+    dueDateXml := '<ram:DueDateDateTime><udt:DateTimeString format="102">20261230</udt:DateTimeString></ram:DueDateDateTime>';
+  xml := '<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100" ' +
+    'xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100" ' +
+    'xmlns:udt="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100">' +
+    '<rsm:ExchangedDocumentContext><ram:GuidelineSpecifiedDocumentContextParameter>' +
+    '<ram:ID>urn:cen.eu:en16931:2017</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter></rsm:ExchangedDocumentContext>' +
+    '<rsm:ExchangedDocument><ram:ID>COMFORT-PAYMENT-TERMS</ram:ID><ram:TypeCode>380</ram:TypeCode>' +
+    '<ram:IssueDateTime><udt:DateTimeString format="102">20261110</udt:DateTimeString></ram:IssueDateTime></rsm:ExchangedDocument>' +
+    '<rsm:SupplyChainTradeTransaction><ram:ApplicableHeaderTradeAgreement/><ram:ApplicableHeaderTradeDelivery/>' +
+    '<ram:ApplicableHeaderTradeSettlement><ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>' +
+    '<ram:SpecifiedTradePaymentTerms><ram:Description>' + StringReplace(description, '&', '&amp;', [rfReplaceAll]) +
+    '</ram:Description>' + dueDateXml + '</ram:SpecifiedTradePaymentTerms>' +
+    '</ram:ApplicableHeaderTradeSettlement></rsm:SupplyChainTradeTransaction></rsm:CrossIndustryInvoice>';
+
+  // Zwei Zyklen erkennen sowohl Textverluste als auch eine Vervielfachung der Staffeln beim erneuten Einlesen.
+  for var cycle := 1 to 2 do
+  begin
+    stream := TStringStream.Create(xml, TEncoding.UTF8);
+    try
+      invoice := TZUGFeRDInvoiceDescriptor.Load(stream);
+      try
+        Assert.AreEqual(TZUGFeRDProfile.Comfort, invoice.Profile);
+        Assert.AreEqual(tierCount + 1, Integer(invoice.PaymentTermsList.Count));
+        for var tierIndex := 0 to tierCount - 1 do
+        begin
+          var discountTerm := invoice.PaymentTermsList[tierIndex];
+          Assert.IsTrue(discountTerm.PaymentTermsType.HasValue);
+          Assert.AreEqual(TZUGFeRDPaymentTermsType.Skonto, discountTerm.PaymentTermsType.Value);
+          Assert.IsTrue(discountTerm.DueDays.HasValue);
+          Assert.IsTrue(discountTerm.Percentage.HasValue);
+          Assert.IsFalse(discountTerm.DueDate.HasValue, 'BT-9 (Fälligkeitsdatum) darf nicht an der Skontostaffel stehen.');
+          Assert.IsFalse(discountTerm.MaturityDate.HasValue, 'Der Reader darf kein Skontodatum berechnen.');
+          Assert.AreEqual('', discountTerm.Description, 'BT-20 (Zahlungsbedingungen) darf nicht doppelt im Modell stehen.');
+          if tierIndex = 0 then
+          begin
+            Assert.AreEqual(34, discountTerm.DueDays.Value);
+            Assert.AreEqual<Currency>(percentage, discountTerm.Percentage.Value);
+            Assert.AreEqual(hasBaseAmount, discountTerm.BaseAmount.HasValue);
+            if hasBaseAmount then
+              Assert.AreEqual<Currency>(70.54, discountTerm.BaseAmount.Value);
+          end
+          else
+          begin
+            Assert.AreEqual(40, discountTerm.DueDays.Value);
+            Assert.AreEqual<Currency>(1, discountTerm.Percentage.Value);
+            Assert.IsFalse(discountTerm.BaseAmount.HasValue);
+          end;
+        end;
+        netTerm := invoice.PaymentTermsList[tierCount];
+        Assert.IsFalse(netTerm.PaymentTermsType.HasValue);
+        Assert.IsFalse(netTerm.DueDays.HasValue);
+        Assert.IsFalse(netTerm.Percentage.HasValue);
+        Assert.IsFalse(netTerm.BaseAmount.HasValue);
+        Assert.AreEqual(description, netTerm.Description, 'BT-20 (Zahlungsbedingungen) muss einschließlich aller Skontozeilen erhalten bleiben.');
+        Assert.AreEqual(hasDueDate, netTerm.DueDate.HasValue);
+        if hasDueDate then
+          Assert.AreEqual(EncodeDate(2026, 12, 30), netTerm.DueDate.Value);
+
+        xml := SaveInvoiceToXml(invoice, TZUGFeRDProfile.Comfort);
+        xmlDocument := ParseInvoiceXml(xml, True);
+        termsNodes := xmlDocument.selectNodes('//*[local-name()="SpecifiedTradePaymentTerms"]');
+        descriptionNodes := xmlDocument.selectNodes('//*[local-name()="SpecifiedTradePaymentTerms"]/*[local-name()="Description"]');
+        dueDateNodes := xmlDocument.selectNodes('//*[local-name()="SpecifiedTradePaymentTerms"]/*[local-name()="DueDateDateTime"]/*[local-name()="DateTimeString"]');
+        Assert.AreEqual(1, Integer(termsNodes.length));
+        Assert.AreEqual(1, Integer(descriptionNodes.length));
+        Assert.AreEqual(description, descriptionNodes[0].text);
+        Assert.AreEqual(Integer(Ord(hasDueDate)), Integer(dueDateNodes.length));
+        if hasDueDate then
+          Assert.AreEqual('20261230', dueDateNodes[0].text);
+      finally
+        invoice.Free;
+      end;
+    finally
+      stream.Free;
+    end;
   end;
 end;
 

@@ -3,7 +3,7 @@
 ## Writer-Vertrag
 
 `TZUGFeRDInvoiceDescriptor23CIIWriter` schreibt für das Profil `XRechnung` genau
-einen Zahlungsbedingungsblock. Für dessen `DueDateDateTime` (BT-9) gilt:
+einen Zahlungsbedingungsblock. Für dessen `DueDateDateTime`, BT-9 (Fälligkeitsdatum), gilt:
 
 - Das erste datierte Zahlungsziel ohne `PaymentTermsType` hat Vorrang. Ein leerer
   Typ bezeichnet im vorhandenen Modell eine normale Zahlungsbedingung, während
@@ -13,22 +13,22 @@ einen Zahlungsbedingungsblock. Für dessen `DueDateDateTime` (BT-9) gilt:
   Listenreihenfolge maßgeblich; der Writer sortiert keine Zahlungspläne.
 - Ohne datiertes Nettoziel bleibt das erste ausdrücklich gesetzte `DueDate`
   maßgeblich. Das erhält auch den Vertrag mit dem bestehenden Reader, der das
-  gemeinsame BT-9 an einem Skonto-Eintrag ablegt. Ein typisierter Eintrag allein
+  gemeinsame BT-9 (Fälligkeitsdatum) bei XRechnung an einem Skonto-Eintrag ablegt. Ein typisierter Eintrag allein
   beweist deshalb nicht, dass sein `DueDate` ein Skontodatum ist.
-- Fehlt jedes `DueDate`, wird BT-9 ausgelassen. Weder Rechnungsdatum plus
+- Fehlt jedes `DueDate`, wird BT-9 (Fälligkeitsdatum) ausgelassen. Weder Rechnungsdatum plus
   `DueDays` noch `MaturityDate` dienen als Ersatzdatum.
 - `Percentage = 0` macht einen typisierten Skonto-Eintrag nicht zum Nettoziel.
 - EXTENDED behält die einzelnen Zahlungsbedingungsblöcke einschließlich ihrer
   jeweiligen `DueDate`- und strukturierten `MaturityDate`-Angaben. Ältere
   Writer-Versionen werden durch diese Auswahl nicht geändert.
-- Der UBL-Writer wählt `cbc:DueDate` (BT-9) nach derselben Regel: erst das
+- Der UBL-Writer wählt `cbc:DueDate`, BT-9 (Fälligkeitsdatum), nach derselben Regel: erst das
   datierte Nettoziel, sonst das erste explizite `DueDate`.
 
 Fachliche Grundlage: Die [Spezifikation XRechnung 3.0.2, Abschnitt 11.1,
-BT-9 und BT-20](https://xeinkauf.de/app/uploads/2024/07/302-XRechnung-2024-06-20.pdf)
-definiert BT-9 als Nettofälligkeit, bei Teilzahlungen als ersten Zahlungstermin.
-Skontostaffeln werden separat in BT-20 beschrieben. BR-CO-25 verlangt bei positivem
-Zahlbetrag BT-9 oder BT-20, nicht grundsätzlich beide Angaben.
+BT-9 (Fälligkeitsdatum) und BT-20 (Zahlungsbedingungen)](https://xeinkauf.de/app/uploads/2024/07/302-XRechnung-2024-06-20.pdf)
+definiert BT-9 (Fälligkeitsdatum) als Nettofälligkeit, bei Teilzahlungen als ersten Zahlungstermin.
+Skontostaffeln werden separat in BT-20 (Zahlungsbedingungen) beschrieben. BR-CO-25 verlangt bei positivem
+Zahlbetrag BT-9 (Fälligkeitsdatum) oder BT-20 (Zahlungsbedingungen), nicht grundsätzlich beide Angaben.
 
 ## CII-Comfort / EN16931
 
@@ -41,7 +41,7 @@ EXTENDED mehrere Blöcke zulässt.
 - Nicht leere Beschreibungen werden in Listenreihenfolge mit Zeilenumbrüchen
   verbunden. Ihre Inhalte einschließlich `#` bleiben erhalten; reine
   Leerraumtexte werden ausgelassen.
-- BT-9 folgt derselben Datumsauswahl wie CII-XRechnung und UBL: erstes datiertes
+- BT-9 (Fälligkeitsdatum) folgt derselben Datumsauswahl wie CII-XRechnung und UBL: erstes datiertes
   Nettoziel, andernfalls erstes explizites `DueDate`. Weder `DueDays` noch
   `MaturityDate` erzeugen ein Ersatzdatum. Bei mehreren Nettozielen gilt die
   Listenreihenfolge, keine automatische Sortierung.
@@ -60,7 +60,32 @@ und `TestComfortPaymentTermsContent` prüfen das Writer-XML direkt: Reihenfolge,
 Nullprozent-Skonto, fehlendes Nettoziel, Textzusammenführung, XML-Sonderzeichen,
 Mandatsreferenz, leere Angaben und unveränderte Eingabeobjekte.
 
-## Reader-Befund
+## Reader-Vertrag COMFORT
+
+Bei ausdrücklich codierten `#SKONTO#TAGE=...#PROZENT=...#`-Zeilen erzeugt der
+CII-Reader je Staffel einen typisierten Skonto-Eintrag mit `DueDays`, `Percentage`
+und dem gegebenenfalls angegebenen `BaseAmount`. `DueDate` und `Description`
+dieser Einträge bleiben leer. Ein Prozentsatz von null bleibt eine Skontostaffel.
+
+Nach den Staffeln folgt ein separater, untypisierter Eintrag mit BT-9 (Fälligkeitsdatum)
+und dem Originaltext aus BT-20 (Zahlungsbedingungen), einschließlich aller Skontozeilen,
+Zeilenumbrüche und Leerzeichen. Fehlt BT-9 (Fälligkeitsdatum), bleibt `DueDate` leer;
+der Eintrag bleibt als Träger von BT-20 (Zahlungsbedingungen) erhalten. Der Reader
+berechnet weder eine Nettofälligkeit noch ein Skontodatum. Die XML-eigene
+Normalisierung von Zeilenumbrüchen ist keine bytegenaue Erhaltung des XML-Quelltexts.
+
+Nur ausdrücklich codierte Staffelzeilen werden ausgewertet; beliebige Freitexte
+und andere mit `#` beginnende Zeilen bleiben Text. Der gemeinsame Parser erkennt
+auch ausdrücklich codierte `#VERZUG#TAGE=...#PROZENT=...#`-Zeilen. Strukturierte
+EXTENDED-Unterelemente werden in diesem COMFORT-Pfad nicht mit den Staffeln vermischt.
+
+Bei dieser Reader-Belegung übernimmt der COMFORT-Writer den Originaltext aus dem
+untypisierten Eintrag. Deshalb erscheinen BT-9 (Fälligkeitsdatum) und BT-20 (Zahlungsbedingungen)
+beim erneuten Schreiben jeweils höchstens einmal. Erneutes Lesen erzeugt dieselben
+Staffeln und denselben untypisierten Eintrag, keine zusätzlichen Kopien.
+Aufrufer finden die Nettofälligkeit am untypisierten Eintrag, nicht an der ersten Staffel.
+
+## Reader-Vertrag XRechnung und EXTENDED
 
 `TestPaymentTermsReaderSharedDueDateContract` verwendet fest vorgegebenes XML,
 das nicht vom Writer erzeugt wird. Die wesentlichen Eingabewerte sind:
@@ -82,11 +107,11 @@ das nicht vom Writer erzeugt wird. Die wesentlichen Eingabewerte sind:
 Der aktuelle Reader liefert einen Eintrag mit `PaymentTermsType = Skonto`,
 `DueDays = 34`, `Percentage = 2`, `BaseAmount = 70.54` und
 `DueDate = 30.12.2026`. `MaturityDate` bleibt leer. Er erzeugt keinen Netto-Eintrag
-und berechnet nicht den 14.12.2026 aus BT-2 plus 34 Tagen.
+und berechnet nicht den 14.12.2026 aus BT-2 (Rechnungsdatum) plus 34 Tagen.
 
 Die Varianten im selben Test belegen:
 
-- Bei zwei Skontostaffeln erhält ausschließlich die erste das gemeinsame BT-9.
+- Bei zwei Skontostaffeln erhält ausschließlich die erste das gemeinsame BT-9 (Fälligkeitsdatum).
   Die zweite behält ihre eigene Tageszahl und ihren Prozentsatz, ohne `DueDate`.
 - `PROZENT=0.00` bleibt eine ausdrücklich typisierte Skontostaffel mit vorhandenem
   Prozentwert null. Das ist keine gesicherte Kennzeichnung eines Nettoziels.
@@ -98,21 +123,23 @@ Die Varianten im selben Test belegen:
 ein Zahlungsblock `#SKONTO#` oder `#VERZUG#` enthält, verarbeitet die Funktion alle
 Zahlungsblöcke. Blöcke ohne solche Zeilen werden über `ReadStructuredPaymentTerm`
 eingelesen. Strukturierte Zusatzangaben werden durch `MergeStructuredPaymentTerm`
-anhand von Typ sowie gegebenenfalls Prozentsatz und Tageszahl zugeordnet.
+anhand von Typ sowie gegebenenfalls Prozentsatz und Tageszahl zugeordnet. Diese
+blockbezogene Zuordnung gilt unverändert für XRechnung und EXTENDED; COMFORT
+verwendet die oben beschriebene Trennung.
 Die bestehenden Tests für separate Netto-Blöcke und gleichprozentige Staffeln mit
 verschiedenen Tageszahlen prüfen diese EXTENDED-Fälle zusätzlich.
 
 ## Korrekturempfehlung für einen separaten Reader-Auftrag
 
 Für CII-XRechnung ist ein eigener, untypisierter Netto-Eintrag mit dem ausdrücklich
-gelesenen BT-9 fachlich eindeutiger als dessen Zuordnung zur ersten Skontostaffel.
+gelesenen BT-9 (Fälligkeitsdatum) fachlich eindeutiger als dessen Zuordnung zur ersten Skontostaffel.
 Die Skontoeinträge sollten ihre typisierten Konditionen behalten, ohne das gemeinsame
-Netto-Datum als eigenes Fälligkeitsdatum zu tragen. Ohne BT-9 darf kein Netto-Datum
-erfunden werden. Die automatische Berechnung einer Skontofälligkeit aus BT-2 und
+Netto-Datum als eigenes Fälligkeitsdatum zu tragen. Ohne BT-9 (Fälligkeitsdatum) darf kein Netto-Datum
+erfunden werden. Die automatische Berechnung einer Skontofälligkeit aus BT-2 (Rechnungsdatum) und
 `TAGE` ist eine separate fachliche Entscheidung, nicht Teil dieser Trennung.
 
 Das wäre jedoch eine beobachtbare Vertragsänderung, keine transparente Korrektur:
-Listenanzahl und gegebenenfalls Indizes ändern sich; Aufrufer, die BT-9 bisher vom
+Listenanzahl und gegebenenfalls Indizes ändern sich; Aufrufer, die BT-9 (Fälligkeitsdatum) bisher vom
 ersten Skonto-Eintrag lesen, müssten den untypisierten Netto-Eintrag auswählen.
 Vor einer Freigabe müssen Eintragsreihenfolge, Zuordnung des Freitextes und die
 Umstellung der bisherigen Vertrags-Tests ausdrücklich festgelegt werden.
@@ -125,7 +152,7 @@ EXTENDED-Semantik und das Matching nach Typ, Prozentsatz und Tageszahl müssen
 erhalten bleiben. Insbesondere darf eine Nullprozent-Staffel nicht stillschweigend
 in ein Nettoziel umgedeutet werden.
 
-Diese Empfehlung ist nicht im Reader umgesetzt. Die Charakterisierungstests
+Diese Empfehlung für XRechnung ist nicht im Reader umgesetzt. Die Charakterisierungstests
 dokumentieren dessen aktuellen Vertrag, nicht den gewünschten Folgevertrag.
 
 ## Prüfumfang
@@ -139,9 +166,17 @@ dokumentieren dessen aktuellen Vertrag, nicht den gewünschten Folgevertrag.
   einer fachlich und schematisch gültigen Gesamtrechnung.
 - `TestPaymentTermsNetDueDateIsBT9` (UBL): Skonto vor Netto, Netto vor Skonto und
   nur typisierte Einträge; genau ein `cbc:DueDate`.
+- `TestComfortPaymentTermsReaderRoundtrip`: unabhängige XML-Eingaben mit einer
+  oder mehreren Staffeln, optionalem Basisbetrag, fehlender Nettofälligkeit,
+  Nullprozent-Skonto sowie nicht interpretierten Freitexten. Zwei Lese-Schreib-Zyklen
+  prüfen Modellwerte, die unveränderte Textausgabe und die XML-Kardinalitäten direkt.
+  Die reduzierte XML-Hülle ist eine Parser-Fixture, keine schematisch und fachlich
+  validierte Gesamtrechnung.
 
-Win64/Debug, Delphi 11 und Delphi 13: jeweils 526 von 526 Tests erfolgreich;
+Win64/Debug, Delphi 11 und Delphi 13: jeweils 553 von 553 Tests erfolgreich,
+keine Fehler und keine übersprungenen Tests.
 Quellkodierungs- und Count-Assertion-Prüfung: jeweils 101 Dateien ohne Befund.
-Die Gegenprobe mit unverändertem Writer meldet bei beiden XRechnung-Fällen mit
-Skonto zuerst `20261214` statt `20261230`; die anderen Fälle bestehen.
-Die Datumsentscheidung wird direkt im XML geprüft, nicht allein durch Roundtrips.
+Die Gegenprobe mit unverändertem Reader scheitert unter Delphi 13 in allen acht
+neuen COMFORT-Fällen; die übrigen 207 Tests der Fixture bestehen. Mit der Korrektur
+bestehen alle 215 Tests dieser Fixture sowie beide Gesamtläufe. Text und Datum
+werden direkt im XML geprüft, nicht allein durch Roundtrips.
