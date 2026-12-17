@@ -40,7 +40,8 @@ EXTENDED mehrere Blöcke zulässt.
 
 - Nicht leere Beschreibungen werden in Listenreihenfolge mit Zeilenumbrüchen
   verbunden. Ihre Inhalte einschließlich `#` bleiben erhalten; reine
-  Leerraumtexte werden ausgelassen.
+  Leerraumtexte werden ausgelassen. Vor einer erzeugten Staffel wird ein
+  vorhandener LF-/CRLF-Abschluss nicht durch einen weiteren Umbruch verdoppelt.
 - BT-9 (Fälligkeitsdatum) folgt derselben Datumsauswahl wie CII-XRechnung und UBL: erstes datiertes
   Nettoziel, andernfalls erstes explizites `DueDate`. Weder `DueDays` noch
   `MaturityDate` erzeugen ein Ersatzdatum. Bei mehreren Nettozielen gilt die
@@ -59,6 +60,11 @@ EXTENDED mehrere Blöcke zulässt.
 - Der Aufrufer legt eine Staffel ausschließlich in den typisierten Feldern ab;
   `Description` enthält ergänzenden Freitext, keine zweite Kopie dieser Staffel.
   Ein reiner Beschreibungseintrag bleibt erlaubt und wird nicht vom Writer interpretiert.
+- Der Profilwechsel aus EXTENDED setzt strukturierte Konditionen und ergänzenden
+  Freitext voraus. Eine unvollständig codierte `#SKONTO#`-Zeile in BT-20
+  (Zahlungsbedingungen), die erst durch einen angefügten Zeilenumbruch gültig
+  würde, wird nicht gesondert geschützt. Für diesen bewusst ausgenommenen
+  Sonderfall gibt es keine Quotierung oder Escape-Logik.
 - XRechnung 3.0 verwendet denselben Staffelformatierer ausschließlich für Skonto.
   Typisierte Verzugsbedingungen werden mit `TZUGFeRDArgumentException` abgelehnt,
   auch bei einer Konvertierung aus COMFORT oder EXTENDED. Der Writer erfindet keine
@@ -214,13 +220,19 @@ verschiedenen Tageszahlen prüfen diese EXTENDED-Fälle zusätzlich.
 - `TestEncodedPaymentTermWriter`: zulässige Nullwerte, negative Werte,
   unerlaubte Rundung, gültige und ungültige Rohtexte sowie die profilabhängige
   Behandlung von Verzugsbedingungen.
+- `TestComfortPaymentTextLineBreaks`: EXTENDED nach COMFORT mit Freitext ohne
+  Zeilenabschluss, mit LF oder CRLF, jeweils mit einer oder zwei identischen
+  strukturierten Staffeln. Direkte XML-Prüfungen und zwei Lese-Schreib-Zyklen
+  sichern Text, Staffelanzahl und das Ausbleiben zusätzlicher Leerzeilen ab.
 
-Win64/Debug, Delphi 11 und Delphi 13: jeweils 595 von 595 Tests erfolgreich,
+Win64/Debug, Delphi 11 und Delphi 13: jeweils 601 von 601 Tests erfolgreich,
 keine Fehler und keine übersprungenen Tests.
 Quellkodierungs- und Count-Assertion-Prüfung: jeweils 101 Dateien ohne Befund.
 Die Gegenprobe mit permissivem Parser weist unter Delphi 13 unter anderem
 fälschlich erzeugte Staffeln bei `TAGE=ABC`, negativen oder überlaufenden Tageszahlen
 und ungültigen Dezimalangaben nach. Die Writer-Tests prüfen unerlaubte Rundung
 und unzulässige Verzugsnotation. Die korrigierten Gesamtläufe enthalten
-alle 257 Tests dieser Fixture. Text und Datum werden direkt im XML geprüft,
+alle 263 Tests dieser Fixture. Die Gegenprobe ohne Prüfung des vorhandenen
+Zeilenabschlusses schlägt in vier der sechs Zeilenumbruchfälle fehl; die beiden
+Fälle ohne vorhandenen Abschluss bestehen. Text und Datum werden direkt im XML geprüft,
 nicht allein durch Roundtrips.

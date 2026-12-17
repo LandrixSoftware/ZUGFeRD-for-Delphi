@@ -1234,7 +1234,8 @@ begin
         var EncodedTerm := FormatEncodedPaymentTerm(PaymentTerms, True);
         if EncodedTerm <> '' then
         begin
-          if PaymentNote <> '' then
+          // Einen vorhandenen LF-/CRLF-Abschluss vor der Staffel nicht zur Leerzeile verdoppeln.
+          if (PaymentNote <> '') and not PaymentNote.EndsWith(#10) then
             PaymentNote := PaymentNote + #13#10;
           PaymentNote := PaymentNote + EncodedTerm + #13#10;
         end;

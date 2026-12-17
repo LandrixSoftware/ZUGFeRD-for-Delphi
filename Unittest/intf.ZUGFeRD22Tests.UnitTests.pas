@@ -296,6 +296,14 @@ type
     [TestCase('XRechnungToExtended', '32,4')]
     procedure TestPaymentTermsProfileConversion(sourceProfileOrd, targetProfileOrd: Integer);
     [Test]
+    [TestCase('SingleWithoutLineBreak', '0,1')]
+    [TestCase('SingleWithLF', '1,1')]
+    [TestCase('SingleWithCRLF', '2,1')]
+    [TestCase('MultipleWithoutLineBreak', '0,2')]
+    [TestCase('MultipleWithLF', '1,2')]
+    [TestCase('MultipleWithCRLF', '2,2')]
+    procedure TestComfortPaymentTextLineBreaks(endingVariant, tierCount: Integer);
+    [Test]
     [TestCase('ZeroDays', '0')]
     [TestCase('AlphabeticDays', '1')]
     [TestCase('NegativeDays', '2')]
@@ -6335,6 +6343,93 @@ begin
     Result := TZUGFeRDInvoiceDescriptor.Load(stream);
   finally
     stream.Free;
+  end;
+end;
+
+// Beim Profilwechsel bleiben vorhandene Textabschlüsse und identische strukturierte Staffeln erhalten.
+procedure TZUGFeRD22Tests.TestComfortPaymentTextLineBreaks(endingVariant, tierCount: Integer);
+const
+  EncodedTier = '#SKONTO#TAGE=7#PROZENT=2.00#BASISBETRAG=952.00#';
+var
+  description, paymentXml, expectedText, expectedFirstOutput, xml: string;
+begin
+  description := 'Agreed terms';
+  case endingVariant of
+    1: description := description + #10;
+    2: description := description + #13#10;
+  end;
+  paymentXml := '';
+  expectedText := '';
+  expectedFirstOutput := '';
+  for var tierIndex := 1 to tierCount do
+  begin
+    paymentXml := paymentXml + '<ram:SpecifiedTradePaymentTerms><ram:Description>' + description + '</ram:Description>' +
+      '<ram:ApplicableTradePaymentDiscountTerms>' +
+      '<ram:BasisPeriodMeasure unitCode="DAY">7</ram:BasisPeriodMeasure>' +
+      '<ram:BasisAmount>952.00</ram:BasisAmount><ram:CalculationPercent>2</ram:CalculationPercent>' +
+      '</ram:ApplicableTradePaymentDiscountTerms></ram:SpecifiedTradePaymentTerms>';
+    expectedText := expectedText + 'Agreed terms' + #10;
+    expectedFirstOutput := expectedFirstOutput + 'Agreed terms' + #10 + EncodedTier + #10;
+  end;
+
+  var source := LoadExtendedInvoiceWithPaymentTerms(DemodataPath('zugferd21\zugferd_2p1_EXTENDED_Warenrechnung-factur-x.xml'), paymentXml);
+  try
+    // XML normalisiert CRLF beim Einlesen; auch direkt gesetztes CRLF muss der Writer erhalten.
+    for var term in source.PaymentTermsList do
+      term.Description := description;
+    xml := SaveInvoiceToXml(source, TZUGFeRDProfile.Comfort);
+    Assert.AreEqual(tierCount, Integer(source.PaymentTermsList.Count));
+    Assert.AreEqual(description, source.PaymentTermsList[0].Description, 'Der Writer darf das Eingabemodell nicht verändern.');
+  finally
+    source.Free;
+  end;
+
+  for var cycle := 1 to 2 do
+  begin
+    var document := ParseInvoiceXml(xml, True);
+    var blocks := document.selectNodes('//*[local-name()="ApplicableHeaderTradeSettlement"]/*[local-name()="SpecifiedTradePaymentTerms"]');
+    Assert.AreEqual(1, Integer(blocks.length));
+    Assert.AreEqual(1, Integer(blocks[0].selectNodes('./*[local-name()="Description"]').length));
+    var writtenText := ChildNodeText(blocks[0], 'Description');
+    if cycle = 1 then
+      Assert.AreEqual(expectedFirstOutput, writtenText, 'Direkte XML-Prüfung einschließlich Zeilenabschlüssen.');
+    Assert.IsFalse(writtenText.Contains(#10#10), 'Keine zusätzlichen Leerzeilen beim Zusammenführen.');
+    var encodedCount := 0;
+    for var line in writtenText.Split([#10]) do
+      if line = EncodedTier then
+        Inc(encodedCount);
+    Assert.AreEqual(tierCount, encodedCount, 'Identische strukturierte Staffeln dürfen nicht zusammenfallen.');
+
+    var stream := TStringStream.Create(xml, TEncoding.UTF8);
+    try
+      var loaded := TZUGFeRDInvoiceDescriptor.Load(stream);
+      try
+        var typedCount := 0;
+        var freeText := '';
+        for var term in loaded.PaymentTermsList do
+          if term.PaymentTermsType.HasValue then
+          begin
+            Inc(typedCount);
+            Assert.AreEqual(Ord(TZUGFeRDPaymentTermsType.Skonto), Ord(term.PaymentTermsType.Value));
+            Assert.AreEqual(7, term.DueDays.Value);
+            Assert.AreEqual<Currency>(2, term.Percentage.Value);
+            Assert.AreEqual<Currency>(952, term.BaseAmount.Value);
+            Assert.IsFalse(term.DueDate.HasValue);
+          end
+          else
+            freeText := freeText + term.Description;
+        Assert.AreEqual(tierCount, typedCount);
+        Assert.AreEqual(expectedText, freeText, 'Freitext und seine Abschlüsse bleiben über beide Zyklen erhalten.');
+        var nextXml := SaveInvoiceToXml(loaded, TZUGFeRDProfile.Comfort);
+        if cycle = 2 then
+          Assert.AreEqual(xml, nextXml, 'Nach dem ersten Einlesen ist die Serialisierung stabil.');
+        xml := nextXml;
+      finally
+        loaded.Free;
+      end;
+    finally
+      stream.Free;
+    end;
   end;
 end;
 
