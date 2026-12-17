@@ -235,12 +235,12 @@ begin
   Result := true;
 end;
 
-// Liest ausdrücklich codierte Zahlungsstaffeln. In COMFORT bleiben BT-9 (Fälligkeitsdatum)
-// und der unveränderte BT-20 (Zahlungsbedingungen) in einem separaten, untypisierten Eintrag.
-// XRechnung und EXTENDED behalten die blockbezogene Zuordnung zum ersten Eintrag.
+// COMFORT und XRechnung trennen Staffeln von BT-9 (Fälligkeitsdatum) und dem Freitext aus BT-20 (Zahlungsbedingungen).
+// Ausgewertete Staffelzeilen bleiben ausschließlich in den typisierten Feldern, nicht nochmals im Freitext.
+// EXTENDED behält die blockbezogene Zuordnung und das Zusammenführen strukturierter Angaben.
 function TryReadXRechnungPaymentTerms(invoice: TZUGFeRDInvoiceDescriptor; nodes : IXMLDOMNodeList): boolean;
 begin
-  var isComfort: Boolean := invoice.Profile = TZUGFeRDProfile.Comfort;
+  var separateNetTerm: Boolean := invoice.Profile in [TZUGFeRDProfile.Comfort, TZUGFeRDProfile.XRechnung];
   // try to find if Payment Terms are given in #SKONTO# or #VERZUG# format in the description field
   Result:= false;
   for var i: Integer := 0 to nodes.length-1 do
@@ -271,7 +271,7 @@ begin
         begin
           var TrimmedLine: string := Trim(Line);
           if (Length(TrimmedLine)>0) and (TrimmedLine[1]='#') and
-            (not isComfort or TrimmedLine.StartsWith('#SKONTO#TAGE=') or TrimmedLine.StartsWith('#VERZUG#TAGE=')) then
+            (not separateNetTerm or TrimmedLine.StartsWith('#SKONTO#TAGE=') or TrimmedLine.StartsWith('#VERZUG#TAGE=')) then
             Terms.Add(TrimmedLine)
           else // preserve text descriptions
             if Description='' then
@@ -299,7 +299,7 @@ begin
         for var Term in Terms do
         begin
           var paymentTerm : TZUGFeRDPaymentTerms := TZUGFeRDPaymentTerms.Create;
-          if first and not isComfort then
+          if first and not separateNetTerm then
           begin
             // Angaben, die es je Block nur einmal gibt, am ersten Eintrag
             paymentTerm.Description:= Description;
@@ -323,17 +323,17 @@ begin
             if (Length(Parts)>=5) and (copy(Parts[4], 1, 12)='BASISBETRAG=') then
               paymentTerm.BaseAmount:= StrToCurrDef(copy(Parts[4], 13, Length(Parts[4])), 0, TFormatSettings.Invariant);
           end;
-          if not merged and not isComfort then
+          if not merged and not separateNetTerm then
             merged := MergeStructuredPaymentTerm(paymentTerm, structured);
           invoice.PaymentTermsList.Add(paymentTerm);
         end;
-        if isComfort then
+        if separateNetTerm then
         begin
-          // Die Staffeln enthalten weder Text noch Nettofälligkeit. So schreibt COMFORT
-          // BT-20 (Zahlungsbedingungen) samt Originalzeilen und BT-9 (Fälligkeitsdatum) genau einmal.
+          // BT-9 (Fälligkeitsdatum) und reiner Freitext werden einmal abgelegt.
+          // Die Writer erzeugen die codierten Staffeln aus den typisierten Feldern, auch beim Profilwechsel.
           var netTerm := TZUGFeRDPaymentTerms.Create;
           invoice.PaymentTermsList.Add(netTerm);
-          netTerm.Description := structured.Description;
+          netTerm.Description := Trim(Description);
           netTerm.DueDate := structured.DueDate;
         end;
       finally
