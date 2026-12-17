@@ -101,6 +101,7 @@ type
     procedure _WriteItemLevelSpecifiedTradeAllowanceCharge(_writer: TZUGFeRDProfileAwareXmlTextWriter; specifiedTradeAllowanceCharge: TZUGFeRDAbstractTradeAllowanceCharge);
     function GetNameSpaces: TDictionary<string, string>;
     procedure _validateAdvancePayments;
+    procedure _validatePaymentTerms;
   public
     /// <summary>
     /// This function is implemented in class InvoiceDescriptor22Writer.
@@ -119,7 +120,73 @@ type
 
 implementation
 
+// COMFORT und XRechnung codieren BT-20 (Zahlungsbedingungen) aus derselben strukturierten Quelle.
+// Ohne Typ, Tageszahl oder Prozentsatz wird keine unvollständige Staffelzeile erzeugt.
+function FormatEncodedPaymentTerm(paymentTerm: TZUGFeRDPaymentTerms; allowPenalty: Boolean): string;
+begin
+  Result := '';
+  if not allowPenalty and paymentTerm.PaymentTermsType.HasValue and (paymentTerm.PaymentTermsType.Value = TZUGFeRDPaymentTermsType.Verzug) then
+    raise TZUGFeRDArgumentException.Create('BR-DE-18: XRechnung 3.0 does not support encoded penalty terms (#VERZUG#).');
+  if not paymentTerm.PaymentTermsType.HasValue or not paymentTerm.DueDays.HasValue or not paymentTerm.Percentage.HasValue then
+    Exit;
+  var termName := 'SKONTO';
+  if paymentTerm.PaymentTermsType.Value = TZUGFeRDPaymentTermsType.Verzug then
+    termName := 'VERZUG';
+  Result := Format('#%s#TAGE=%d#PROZENT=%.2f#',
+    [termName, paymentTerm.DueDays.Value, paymentTerm.Percentage.Value], TFormatSettings.Invariant);
+  if paymentTerm.BaseAmount.HasValue then
+    Result := Result + Format('BASISBETRAG=%.2f#', [paymentTerm.BaseAmount.Value], TFormatSettings.Invariant);
+  var parsedTerm: TZUGFeRDPaymentTerms;
+  if not TryParseEncodedPaymentTerm(Result + #10, allowPenalty, parsedTerm) then
+    raise TZUGFeRDArgumentException.Create('BR-DE-18: Invalid encoded payment term values.');
+  try
+    // Eine Formatierung auf zwei Stellen darf keine fachlichen Werte stillschweigend runden.
+    if (parsedTerm.Percentage.Value <> paymentTerm.Percentage.Value) or
+      (paymentTerm.BaseAmount.HasValue and (parsedTerm.BaseAmount.Value <> paymentTerm.BaseAmount.Value)) then
+      raise TZUGFeRDArgumentException.Create('BR-DE-18: Percentage and base amount require at most two decimal places.');
+  finally
+    parsedTerm.Free;
+  end;
+end;
+
+// Explizite #-Zeilen müssen BR-DE-18 erfüllen; ungültige Angaben nicht als scheinbaren Freitext kaschieren.
+function FormatXRechnungPaymentText(const description: string): string;
+begin
+  Result := '';
+  var lines := description.Split([#10]);
+  for var lineIndex := 0 to High(lines) do
+  begin
+    var line := lines[lineIndex];
+    if lineIndex < High(lines) then
+      line := line + #10;
+    if line.TrimLeft.StartsWith('#') then
+    begin
+      var parsedTerm: TZUGFeRDPaymentTerms;
+      if not TryParseEncodedPaymentTerm(line, False, parsedTerm) then
+        raise TZUGFeRDArgumentException.Create('BR-DE-18: Invalid or unsupported encoded payment terms in Description.');
+      parsedTerm.Free;
+      Result := Result + line;
+    end
+    else
+      Result := Result + System.StrUtils.ReplaceText(line, '#', ' '); // make sure no # is present in free text
+  end;
+  Result := Trim(Result);
+end;
+
 { TZUGFeRDInvoiceDescriptor23CIIWriter }
+
+// Vor dem ersten Stream-Schreibzugriff prüfen; EXTENDED verwendet seine strukturierten XML-Felder.
+procedure TZUGFeRDInvoiceDescriptor23CIIWriter._validatePaymentTerms;
+begin
+  if not (Descriptor.Profile in [TZUGFeRDProfile.Comfort, TZUGFeRDProfile.XRechnung]) then
+    Exit;
+  for var term in Descriptor.PaymentTermsList do
+  begin
+    FormatEncodedPaymentTerm(term, Descriptor.Profile <> TZUGFeRDProfile.XRechnung);
+    if Descriptor.Profile = TZUGFeRDProfile.XRechnung then
+      FormatXRechnungPaymentText(term.Description);
+  end;
+end;
 
 function TZUGFeRDInvoiceDescriptor23CIIWriter.GetNameSpaces: TDictionary<string, string>;
 begin
@@ -182,6 +249,7 @@ begin
 
   Descriptor := _descriptor;
   _validateAdvancePayments;
+  _validatePaymentTerms;
   var automaticallyCleanInvalidXmlCharacters: boolean := false;
   if options<>Nil then
     automaticallyCleanInvalidXmlCharacters:= TZUGFeRDInvoiceFormatOptions(options).AutomaticallyCleanInvalidCharacters;
@@ -1111,21 +1179,12 @@ begin
       for var PaymentTerms: TZUGFeRDPaymentTerms in Descriptor.PaymentTermsList do
       begin
         var PaymentNote: string;
-        PaymentNote:= System.StrUtils.ReplaceText(Trim(PaymentTerms.Description),'#',' '); // make sure no # is present
+        PaymentNote := FormatXRechnungPaymentText(PaymentTerms.Description);
         if PaymentNote<>'' then
           PaymentNote:= PaymentNote+#13#10;
-        if PaymentTerms.PaymentTermsType.HasValue and PaymentTerms.DueDays.HasValue and PaymentTerms.Percentage.HasValue then
-        begin
-          var formatSettings: TFormatSettings;
-          formatSettings.DecimalSeparator := '.';
-          PaymentNote:= PaymentNote+
-            Format('#%s#TAGE=%d#PROZENT=%.2f#%s'#13#10, [
-              IfThen(PaymentTerms.PaymentTermsType = TZUGFeRDPaymentTermsType.Verzug, 'VERZUG', 'SKONTO'),
-              Round(PaymentTerms.DueDays.Value),
-              PaymentTerms.Percentage.Value,
-              IfThen(PaymentTerms.BaseAmount.HasValue, Format('BASISBETRAG=%.2f#', [PaymentTerms.BaseAmount.Value], formatSettings),'')
-            ], formatSettings);
-        end;
+        var EncodedTerm := FormatEncodedPaymentTerm(PaymentTerms, False);
+        if EncodedTerm <> '' then
+          PaymentNote := PaymentNote + EncodedTerm + #13#10;
         if PaymentNotes='' then
           PaymentNotes:= PaymentNote
         else
@@ -1133,11 +1192,11 @@ begin
         // there can only be one DueDate and we use the first we find
         if PaymentTerms.DueDate.HasValue and Not(FirstDueDate.HasValue) then
           FirstDueDate:= PaymentTerms.DueDate;
-        // BT-9 bezeichnet die Nettofälligkeit; Skonto und Verzug haben einen gesetzten PaymentTermsType.
+        // BT-9 (Fälligkeitsdatum) bezeichnet die Nettofälligkeit; Skonto und Verzug haben einen gesetzten PaymentTermsType.
         if PaymentTerms.DueDate.HasValue and not PaymentTerms.PaymentTermsType.HasValue and not NetDueDate.HasValue then
           NetDueDate := PaymentTerms.DueDate;
       end;
-      // Ohne eigenes Nettoziel bleibt das erste explizite DueDate erhalten, auch beim Lesen von #SKONTO# mit gemeinsamem BT-9.
+      // Ohne eigenes Nettoziel bleibt das erste explizite DueDate erhalten, etwa bei vom Aufrufer typisiert angelegten Einträgen.
       if NetDueDate.HasValue then
         FirstDueDate := NetDueDate;
       Writer.WriteStartElement('ram:SpecifiedTradePaymentTerms');
@@ -1168,20 +1227,31 @@ begin
       var MandateReference: string := '';
       for var PaymentTerms: TZUGFeRDPaymentTerms in Descriptor.PaymentTermsList do
       begin
-        // Comfort übernimmt Freitext unverändert und erzeugt keine XRechnungs-Skontocodierung.
+        // Freitext bleibt Freitext; codierte Skonto-/Verzugszeilen entstehen aus den strukturierten Feldern.
+        var PaymentNote: string := '';
         if Trim(PaymentTerms.Description) <> '' then
+          PaymentNote := PaymentTerms.Description;
+        var EncodedTerm := FormatEncodedPaymentTerm(PaymentTerms, True);
+        if EncodedTerm <> '' then
         begin
-          if PaymentNotes <> '' then
+          // Einen vorhandenen LF-/CRLF-Abschluss vor der Staffel nicht zur Leerzeile verdoppeln.
+          if (PaymentNote <> '') and not PaymentNote.EndsWith(#10) then
+            PaymentNote := PaymentNote + #13#10;
+          PaymentNote := PaymentNote + EncodedTerm + #13#10;
+        end;
+        if PaymentNote <> '' then
+        begin
+          if (PaymentNotes <> '') and not PaymentNotes.EndsWith(#10) then
             PaymentNotes := PaymentNotes + #13#10;
-          PaymentNotes := PaymentNotes + PaymentTerms.Description;
+          PaymentNotes := PaymentNotes + PaymentNote;
         end;
         if PaymentTerms.DueDate.HasValue and not FirstDueDate.HasValue then
           FirstDueDate := PaymentTerms.DueDate;
         if PaymentTerms.DueDate.HasValue and not PaymentTerms.PaymentTermsType.HasValue and not NetDueDate.HasValue then
           NetDueDate := PaymentTerms.DueDate;
       end;
-      // BT-9 bevorzugt das Nettoziel. Ohne eigenes Nettoziel bleibt das erste explizite DueDate erhalten:
-      // Der Reader kann das gemeinsame BT-9 an einem typisierten Skontoeintrag ablegen.
+      // BT-9 (Fälligkeitsdatum) bevorzugt das Nettoziel. Ohne eigenes Nettoziel bleibt das erste explizite DueDate erhalten,
+      // etwa bei vom Aufrufer typisiert angelegten Einträgen. Fehlende Datumsangaben werden nicht berechnet.
       if NetDueDate.HasValue then
         FirstDueDate := NetDueDate;
       if Descriptor.PaymentMeans <> nil then
