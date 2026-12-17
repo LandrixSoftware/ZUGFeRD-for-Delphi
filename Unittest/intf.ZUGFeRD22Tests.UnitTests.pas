@@ -296,6 +296,46 @@ type
     [TestCase('XRechnungToExtended', '32,4')]
     procedure TestPaymentTermsProfileConversion(sourceProfileOrd, targetProfileOrd: Integer);
     [Test]
+    [TestCase('ZeroDays', '0')]
+    [TestCase('AlphabeticDays', '1')]
+    [TestCase('NegativeDays', '2')]
+    [TestCase('SignedDays', '3')]
+    [TestCase('HexDays', '4')]
+    [TestCase('DaysOverflow', '5')]
+    [TestCase('InventedFrist', '6')]
+    [TestCase('WrongOrder', '7')]
+    [TestCase('LowerCase', '8')]
+    [TestCase('DecimalComma', '9')]
+    [TestCase('OneDecimal', '10')]
+    [TestCase('ThreeDecimals', '11')]
+    [TestCase('Exponent', '12')]
+    [TestCase('NegativePercentage', '13')]
+    [TestCase('PercentageOverflow', '14')]
+    [TestCase('MissingHash', '15')]
+    [TestCase('ExtraField', '16')]
+    [TestCase('InvalidBase', '17')]
+    [TestCase('NegativeBase', '18')]
+    [TestCase('PreciseBase', '19')]
+    [TestCase('MissingLineBreak', '20')]
+    [TestCase('LeadingWhitespace', '21')]
+    [TestCase('TrailingWhitespace', '22')]
+    [TestCase('InternalWhitespace', '23')]
+    [TestCase('ExplicitZeroBase', '24')]
+    [TestCase('LegacyPenalty', '25')]
+    [TestCase('BaseOverflow', '26')]
+    [TestCase('MissingPercentage', '27')]
+    procedure TestEncodedPaymentTermSyntax(variant: Integer);
+    [Test]
+    [TestCase('ZeroDays', '0')]
+    [TestCase('NegativeDays', '1')]
+    [TestCase('NegativePercentage', '2')]
+    [TestCase('PercentagePrecision', '3')]
+    [TestCase('BasePrecision', '4')]
+    [TestCase('Penalty', '5')]
+    [TestCase('InvalidText', '6')]
+    [TestCase('ValidText', '7')]
+    procedure TestEncodedPaymentTermWriter(variant: Integer);
+    [Test]
     procedure TestPaymentTermsXRechnungStructuredEndsWithLineBreak;
     [Test]
     procedure TestPaymentTermsSingleCardinalityXRechnungStructured;
@@ -5100,6 +5140,8 @@ begin
     invoice.PaymentTermsList[1].MaturityDate := EncodeDate(2026, 12, 14);
     invoice.AddTradePaymentTerms('Penalty');
     invoice.PaymentTermsList[2].PaymentTermsType := TZUGFeRDPaymentTermsType.Verzug;
+    if TZUGFeRDProfile(profileOrd) = TZUGFeRDProfile.XRechnung then
+      invoice.PaymentTermsList[2].PaymentTermsType := TZUGFeRDPaymentTermsType.Skonto;
     invoice.PaymentTermsList[2].DueDays := 50;
     invoice.PaymentTermsList[2].Percentage := Currency(1);
     if hasDueDate then
@@ -5310,8 +5352,8 @@ var
   termsNodes, descriptionNodes, dueDateNodes: IXMLDOMNodeList;
   netTerm: TZUGFeRDPaymentTerms;
 begin
-  freeText := 'Payment & terms' + #13#10 + '#REFERENCE#TAGE=7#PROZENT=9.00#' + #13#10 +
-    '2% discount within 14 days; the marker #SKONTO# in this sentence is not a payment term.';
+  freeText := '  Payment & terms  ' + #10 + '#REFERENCE#TAGE=7#PROZENT=9.00#' + #10 +
+    '2% discount within 14 days; the marker #SKONTO# in this sentence is not a payment term.  ';
   encodedLines := '';
   if tierCount > 0 then
   begin
@@ -5418,12 +5460,199 @@ begin
   end;
 end;
 
+// Minimale, unabhängig vom Writer definierte Parser-Fixture für BT-20 (Zahlungsbedingungen).
+function LoadPaymentTermsText(profile: TZUGFeRDProfile; const description: string): TZUGFeRDInvoiceDescriptor;
+var
+  guideline, xml: string;
+  stream: TStringStream;
+begin
+  guideline := 'urn:cen.eu:en16931:2017';
+  if profile = TZUGFeRDProfile.XRechnung then
+    guideline := guideline + '#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0'
+  else if profile = TZUGFeRDProfile.Extended then
+    guideline := guideline + '#conformant#urn:factur-x.eu:1p0:extended';
+  xml := '<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100" ' +
+    'xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100" ' +
+    'xmlns:udt="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100">' +
+    '<rsm:ExchangedDocumentContext><ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>' + guideline +
+    '</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter></rsm:ExchangedDocumentContext>' +
+    '<rsm:ExchangedDocument><ram:ID>PAYMENT-SYNTAX</ram:ID><ram:TypeCode>380</ram:TypeCode></rsm:ExchangedDocument>' +
+    '<rsm:SupplyChainTradeTransaction><ram:ApplicableHeaderTradeSettlement><ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>' +
+    '<ram:SpecifiedTradePaymentTerms><ram:Description>' + description + '</ram:Description>' +
+    '<ram:DueDateDateTime><udt:DateTimeString format="102">20261230</udt:DateTimeString></ram:DueDateDateTime>' +
+    '</ram:SpecifiedTradePaymentTerms></ram:ApplicableHeaderTradeSettlement></rsm:SupplyChainTradeTransaction></rsm:CrossIndustryInvoice>';
+  stream := TStringStream.Create(xml, TEncoding.UTF8);
+  try
+    Result := TZUGFeRDInvoiceDescriptor.Load(stream);
+  finally
+    stream.Free;
+  end;
+end;
+
+// Ungültige Zeilen bleiben Text, auch neben gültigen Staffeln und über erneutes Schreiben/Lesen hinweg.
+procedure TZUGFeRD22Tests.TestEncodedPaymentTermSyntax(variant: Integer);
+var
+  line, xml, combinedText: string;
+  valid: Boolean;
+  typedCount: Integer;
+  invoice, reloaded: TZUGFeRDInvoiceDescriptor;
+  stream: TStringStream;
+begin
+  line := '#SKONTO#TAGE=0#PROZENT=2.00#' + #10;
+  case variant of
+    1: line := '#SKONTO#TAGE=ABC#PROZENT=2.00#' + #10;
+    2: line := '#SKONTO#TAGE=-1#PROZENT=2.00#' + #10;
+    3: line := '#SKONTO#TAGE=+1#PROZENT=2.00#' + #10;
+    4: line := '#SKONTO#TAGE=$10#PROZENT=2.00#' + #10;
+    5: line := '#SKONTO#TAGE=2147483648#PROZENT=2.00#' + #10;
+    6: line := '#SKONTO#FRIST=14#PROZENT=2.00#' + #10;
+    7: line := '#SKONTO#PROZENT=2.00#TAGE=14#' + #10;
+    8: line := '#skonto#TAGE=14#PROZENT=2.00#' + #10;
+    9: line := '#SKONTO#TAGE=14#PROZENT=2,00#' + #10;
+    10: line := '#SKONTO#TAGE=14#PROZENT=2.0#' + #10;
+    11: line := '#SKONTO#TAGE=14#PROZENT=2.001#' + #10;
+    12: line := '#SKONTO#TAGE=14#PROZENT=2E1#' + #10;
+    13: line := '#SKONTO#TAGE=14#PROZENT=-2.00#' + #10;
+    14: line := '#SKONTO#TAGE=14#PROZENT=99999999999999999999.00#' + #10;
+    15: line := '#SKONTO#TAGE=14#PROZENT=2.00' + #10;
+    16: line := '#SKONTO#TAGE=14#PROZENT=2.00#EXTRA=1#' + #10;
+    17: line := '#SKONTO#TAGE=14#PROZENT=2.00#BASISBETRAG=ABC#' + #10;
+    18: line := '#SKONTO#TAGE=14#PROZENT=2.00#BASISBETRAG=-70.54#' + #10;
+    19: line := '#SKONTO#TAGE=14#PROZENT=2.00#BASISBETRAG=70.541#' + #10;
+    20: line := '#SKONTO#TAGE=14#PROZENT=2.00#';
+    21: line := ' #SKONTO#TAGE=14#PROZENT=2.00#' + #10;
+    22: line := '#SKONTO#TAGE=14#PROZENT=2.00# ' + #10;
+    23: line := '#SKONTO#TAGE= 14#PROZENT=2.00#' + #10;
+    24: line := '#SKONTO#TAGE=0#PROZENT=0.00#BASISBETRAG=0.00#' + #10;
+    25: line := '#VERZUG#TAGE=14#PROZENT=1.00#' + #10;
+    26: line := '#SKONTO#TAGE=14#PROZENT=2.00#BASISBETRAG=99999999999999999999.00#' + #10;
+    27: line := '#SKONTO#TAGE=14#' + #10;
+  end;
+  for var profile in [TZUGFeRDProfile.Comfort, TZUGFeRDProfile.XRechnung, TZUGFeRDProfile.Extended] do
+    for var mixed in [False, True] do
+    begin
+      valid := (variant in [0, 18, 21, 22, 24]) or ((variant = 25) and (profile <> TZUGFeRDProfile.XRechnung));
+      var description := line;
+      if mixed then
+        description := '#SKONTO#TAGE=7#PROZENT=1.00#' + #10 + description;
+      invoice := LoadPaymentTermsText(profile, description);
+      try
+        typedCount := 0;
+        combinedText := '';
+        for var term in invoice.PaymentTermsList do
+          if term.PaymentTermsType.HasValue then
+          begin
+            Inc(typedCount);
+            Assert.IsTrue(term.DueDays.HasValue);
+            if not mixed or (typedCount > 1) then
+            begin
+              if variant in [0, 24] then
+                Assert.AreEqual(0, term.DueDays.Value);
+              if variant in [18, 24] then
+              begin
+                Assert.IsTrue(term.BaseAmount.HasValue);
+                if variant = 18 then
+                  Assert.AreEqual<Currency>(-70.54, term.BaseAmount.Value)
+                else
+                  Assert.AreEqual<Currency>(0, term.BaseAmount.Value);
+              end;
+            end;
+            combinedText := combinedText + term.Description;
+          end
+          else
+            combinedText := combinedText + term.Description;
+        Assert.AreEqual(Integer(Ord(valid)) + Integer(Ord(mixed)), typedCount);
+        if not valid then
+          Assert.IsTrue(combinedText.Contains(line), 'Ungültige Syntax darf nicht normalisiert oder als Nullwert eingelesen werden.');
+
+        // XRechnung-Ausgabe darf ungültige Codierung nicht durch Entfernen der #-Zeichen kaschieren.
+        if (profile = TZUGFeRDProfile.XRechnung) and not valid then
+          Assert.WillRaise(procedure begin SaveInvoiceToXml(invoice, profile); end, TZUGFeRDArgumentException)
+        else
+        begin
+          xml := SaveInvoiceToXml(invoice, profile);
+          stream := TStringStream.Create(xml, TEncoding.UTF8);
+          try
+            reloaded := TZUGFeRDInvoiceDescriptor.Load(stream);
+            try
+              var reloadedCount := 0;
+              var reloadedText := '';
+              for var term in reloaded.PaymentTermsList do
+              begin
+                if term.PaymentTermsType.HasValue then
+                  Inc(reloadedCount);
+                reloadedText := reloadedText + term.Description;
+              end;
+              Assert.AreEqual(typedCount, reloadedCount);
+              if not valid then
+                Assert.IsTrue(reloadedText.Contains(line));
+            finally
+              reloaded.Free;
+            end;
+          finally
+            stream.Free;
+          end;
+        end;
+      finally
+        invoice.Free;
+      end;
+    end;
+end;
+
+// Der Writer darf weder ungültige Werte runden noch unzulässige Verzugszeilen als XRechnung 3.0 ausgeben.
+procedure TZUGFeRD22Tests.TestEncodedPaymentTermWriter(variant: Integer);
+var
+  invoice: TZUGFeRDInvoiceDescriptor;
+  xmlDocument: IXMLDOMDocument2;
+begin
+  for var profile in [TZUGFeRDProfile.Comfort, TZUGFeRDProfile.XRechnung] do
+  begin
+    invoice := TZUGFeRDInvoiceProvider.CreateInvoice;
+    try
+      invoice.ClearTradePaymentTerms;
+      invoice.AddTradePaymentTerms('');
+      var term := invoice.PaymentTermsList[0];
+      term.PaymentTermsType := TZUGFeRDPaymentTermsType.Skonto;
+      term.DueDays := 0;
+      term.Percentage := Currency(2);
+      case variant of
+        1: term.DueDays := -1;
+        2: term.Percentage := Currency(-2);
+        3: term.Percentage := Currency(2.001);
+        4: term.BaseAmount := Currency(70.541);
+        5: term.PaymentTermsType := TZUGFeRDPaymentTermsType.Verzug;
+        6, 7:
+        begin
+          term.PaymentTermsType := nil;
+          if variant = 6 then
+            term.Description := '#SKONTO#TAGE=ABC#PROZENT=2.00#' + #10
+          else
+            term.Description := '#SKONTO#TAGE=0#PROZENT=2.00#' + #10;
+        end;
+      end;
+      if (variant in [1, 2, 3, 4]) or ((profile = TZUGFeRDProfile.XRechnung) and (variant in [5, 6])) then
+        Assert.WillRaise(procedure begin SaveInvoiceToXml(invoice, profile); end, TZUGFeRDArgumentException)
+      else
+      begin
+        xmlDocument := ParseInvoiceXml(SaveInvoiceToXml(invoice, profile), True);
+        var text := string(xmlDocument.selectSingleNode('//*[local-name()="SpecifiedTradePaymentTerms"]/*[local-name()="Description"]').text);
+        if variant in [0, 7] then
+          Assert.AreEqual('#SKONTO#TAGE=0#PROZENT=2.00#' + #10, text)
+        else if variant = 5 then
+          Assert.AreEqual('#VERZUG#TAGE=0#PROZENT=2.00#' + #10, text);
+      end;
+    finally
+      invoice.Free;
+    end;
+  end;
+end;
+
 // Profilwechsel dürfen keine zweite Quelle für Konditionen behalten; geänderte Modellwerte bestimmen die Ausgabe.
 procedure TZUGFeRD22Tests.TestPaymentTermsProfileConversion(sourceProfileOrd, targetProfileOrd: Integer);
 const
   FreeText = 'Zahlbar innerhalb 50 Tagen.';
   ExpectedLines = '#SKONTO#TAGE=20#PROZENT=3.50#BASISBETRAG=90.00#' + #10 +
-    '#SKONTO#TAGE=40#PROZENT=0.00#' + #10 + '#VERZUG#TAGE=50#PROZENT=1.25#';
+    '#SKONTO#TAGE=40#PROZENT=0.00#';
 var
   guideline, inputXml, outputXml, dueDateXml, outputDescription: string;
   stream, outputStream: TStringStream;
@@ -5450,7 +5679,7 @@ begin
       '<ram:ApplicableHeaderTradeSettlement><ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>' +
       '<ram:SpecifiedTradePaymentTerms><ram:Description>' + FreeText + #10 +
       '#SKONTO#TAGE=34#PROZENT=2.00#BASISBETRAG=70.54#' + #10 +
-      '#SKONTO#TAGE=40#PROZENT=0.00#' + #10 + '#VERZUG#TAGE=50#PROZENT=1.25#' + #10 +
+      '#SKONTO#TAGE=40#PROZENT=0.00#' + #10 +
       '</ram:Description>' + dueDateXml + '</ram:SpecifiedTradePaymentTerms>' +
       '</ram:ApplicableHeaderTradeSettlement></rsm:SupplyChainTradeTransaction></rsm:CrossIndustryInvoice>';
     stream := TStringStream.Create(inputXml, TEncoding.UTF8);
@@ -5476,14 +5705,13 @@ begin
           Assert.AreEqual('20261230', dates[0].text, 'BT-9 (Fälligkeitsdatum) bleibt das Nettoziel.');
         if TZUGFeRDProfile(targetProfileOrd) = TZUGFeRDProfile.Extended then
         begin
-          Assert.AreEqual(FreeText, descriptions[0].text);
+          Assert.AreEqual(FreeText + #10, descriptions[0].text);
           Assert.AreEqual(2, Integer(discounts.length));
-          Assert.AreEqual(1, Integer(penalties.length));
+          Assert.AreEqual(0, Integer(penalties.length));
           Assert.AreEqual('20', ChildNodeText(discounts[0], 'BasisPeriodMeasure'));
           Assert.AreEqual('3.50', ChildNodeText(discounts[0], 'CalculationPercent'));
           Assert.AreEqual('90.00', ChildNodeText(discounts[0], 'BasisAmount'));
           Assert.AreEqual('0.00', ChildNodeText(discounts[1], 'CalculationPercent'));
-          Assert.AreEqual('1.25', ChildNodeText(penalties[0], 'CalculationPercent'));
         end
         else
         begin
@@ -5491,14 +5719,14 @@ begin
           Assert.AreEqual(0, Integer(discounts.length));
           Assert.AreEqual(0, Integer(penalties.length));
         end;
-        Assert.AreEqual(4, Integer(invoice.PaymentTermsList.Count));
-        Assert.AreEqual(FreeText, invoice.PaymentTermsList[3].Description);
+        Assert.AreEqual(3, Integer(invoice.PaymentTermsList.Count));
+        Assert.AreEqual(FreeText + #10, invoice.PaymentTermsList[2].Description);
         outputStream := TStringStream.Create(outputXml, TEncoding.UTF8);
         try
           reloaded := TZUGFeRDInvoiceDescriptor.Load(outputStream);
           try
-            Assert.AreEqual(4, Integer(reloaded.PaymentTermsList.Count));
-            for var termIndex := 0 to 2 do
+            Assert.AreEqual(3, Integer(reloaded.PaymentTermsList.Count));
+            for var termIndex := 0 to 1 do
             begin
               Assert.IsTrue(reloaded.PaymentTermsList[termIndex].PaymentTermsType.HasValue);
               Assert.IsFalse(reloaded.PaymentTermsList[termIndex].DueDate.HasValue);
@@ -5510,11 +5738,9 @@ begin
             Assert.AreEqual<Currency>(90, reloaded.PaymentTermsList[0].BaseAmount.Value);
             Assert.IsFalse(reloaded.PaymentTermsList[1].BaseAmount.HasValue);
             Assert.AreEqual<Currency>(0, reloaded.PaymentTermsList[1].Percentage.Value);
-            Assert.AreEqual(TZUGFeRDPaymentTermsType.Verzug, reloaded.PaymentTermsList[2].PaymentTermsType.Value);
-            Assert.AreEqual<Currency>(1.25, reloaded.PaymentTermsList[2].Percentage.Value);
-            Assert.IsFalse(reloaded.PaymentTermsList[3].PaymentTermsType.HasValue);
-            Assert.AreEqual(FreeText, reloaded.PaymentTermsList[3].Description);
-            Assert.AreEqual(hasDueDate, reloaded.PaymentTermsList[3].DueDate.HasValue);
+            Assert.IsFalse(reloaded.PaymentTermsList[2].PaymentTermsType.HasValue);
+            Assert.AreEqual(FreeText + #10, reloaded.PaymentTermsList[2].Description);
+            Assert.AreEqual(hasDueDate, reloaded.PaymentTermsList[2].DueDate.HasValue);
             Assert.AreEqual(outputXml, SaveInvoiceToXml(reloaded, TZUGFeRDProfile(targetProfileOrd)), 'Erneutes Schreiben muss stabil bleiben.');
           finally
             reloaded.Free;
@@ -5844,7 +6070,7 @@ begin
         Assert.IsNotNull(paymentTerm);
 
         Assert.AreEqual('', paymentTerm.Description);
-        Assert.AreEqual('14 Tage 2,25%', loadedInvoice.PaymentTermsList[1].Description);
+        Assert.AreEqual('14 Tage 2,25%' + #10, loadedInvoice.PaymentTermsList[1].Description);
         Assert.IsFalse(loadedInvoice.PaymentTermsList[1].PaymentTermsType.HasValue);
         Assert.IsTrue(paymentTerm.PaymentTermsType.HasValue);
         Assert.AreEqual(Ord(TZUGFeRDPaymentTermsType.Skonto), Ord(paymentTerm.PaymentTermsType.Value));
@@ -6120,7 +6346,7 @@ begin
   // Der Netto-Block ging früher verloren, weil der #SKONTO#-Pfad nur #-Zeilen übernahm.
   desc := LoadExtendedInvoiceWithPaymentTerms(DemodataPath('zugferd21\zugferd_2p1_EXTENDED_Warenrechnung-factur-x.xml'),
     '<ram:SpecifiedTradePaymentTerms>' +
-      '<ram:Description>#SKONTO#TAGE=27#PROZENT=3.00#BASISBETRAG=215.24#</ram:Description>' +
+      '<ram:Description>#SKONTO#TAGE=27#PROZENT=3.00#BASISBETRAG=215.24#' + #10 + '</ram:Description>' +
       '<ram:DueDateDateTime><udt:DateTimeString format="102">20261115</udt:DateTimeString></ram:DueDateDateTime>' +
       '<ram:ApplicableTradePaymentDiscountTerms>' +
         '<ram:BasisAmount>215.24</ram:BasisAmount>' +
@@ -6158,6 +6384,7 @@ procedure TZUGFeRD22Tests.TestPaymentTermsXRechnungSkontoWithoutTrailingHash;
 var
   desc: TZUGFeRDInvoiceDescriptor;
 begin
+  // Ungültige Textcodierung bleibt Text; gültige BG-X-44-Daten werden unabhängig davon strukturiert gelesen.
   // Ohne abschließendes '#' hat die Zeile kein viertes Feld; BASISBETRAG und
   // Fälligkeit kommen dann aus BG-X-44.
   desc := LoadExtendedInvoiceWithPaymentTerms(DemodataPath('zugferd21\zugferd_2p1_EXTENDED_Warenrechnung-factur-x.xml'),
@@ -6178,6 +6405,7 @@ begin
     Assert.AreEqual<Currency>(3, desc.PaymentTermsList[0].Percentage.Value);
     Assert.IsTrue(desc.PaymentTermsList[0].BaseAmount.HasValue, 'BasisAmount aus BG-X-44 fehlt.');
     Assert.AreEqual<Currency>(1374.06, desc.PaymentTermsList[0].BaseAmount.Value);
+    Assert.AreEqual('#SKONTO#TAGE=16#PROZENT=3', desc.PaymentTermsList[0].Description);
     Assert.AreEqual(EncodeDate(2026, 11, 11), desc.PaymentTermsList[0].MaturityDate.Value);
     Assert.AreEqual(EncodeDate(2026, 12, 31), desc.PaymentTermsList[0].DueDate.Value);
   finally
@@ -6194,7 +6422,7 @@ begin
   // landen. PartialPaymentAmount gibt es je Block nur einmal und gehoert an den ersten Eintrag.
   desc := LoadExtendedInvoiceWithPaymentTerms(DemodataPath('zugferd21\zugferd_2p1_EXTENDED_Warenrechnung-factur-x.xml'),
     '<ram:SpecifiedTradePaymentTerms>' +
-      '<ram:Description>#SKONTO#TAGE=10#PROZENT=2.00#' + #10 + '#SKONTO#TAGE=20#PROZENT=2.00#</ram:Description>' +
+      '<ram:Description>#SKONTO#TAGE=10#PROZENT=2.00#' + #10 + '#SKONTO#TAGE=20#PROZENT=2.00#' + #10 + '</ram:Description>' +
       '<ram:DueDateDateTime><udt:DateTimeString format="102">20261231</udt:DateTimeString></ram:DueDateDateTime>' +
       '<ram:PartialPaymentAmount>100.00</ram:PartialPaymentAmount>' +
       '<ram:ApplicableTradePaymentDiscountTerms>' +

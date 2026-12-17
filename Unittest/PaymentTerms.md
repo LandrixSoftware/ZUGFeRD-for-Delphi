@@ -52,12 +52,21 @@ EXTENDED mehrere Blöcke zulässt.
   pro Staffel eine `#SKONTO#`- oder `#VERZUG#`-Zeile. Ein gesetzter `BaseAmount`
   ergänzt `BASISBETRAG`; der Wert null wird wie bei `Percentage` nicht ausgelassen.
   Die gemeinsame Formatierung mit XRechnung verwendet einen Dezimalpunkt und
-  zwei Nachkommastellen. Fehlende Pflichtfelder einer Codierung werden nicht erfunden.
+  zwei Nachkommastellen und schließt jede erzeugte Staffel mit CRLF ab.
+  Fehlende Pflichtfelder einer Codierung werden nicht erfunden. Negative Tageszahlen
+  oder Prozentsätze sowie Werte mit mehr als zwei Nachkommastellen werden beim
+  Schreiben als `TZUGFeRDArgumentException` gemeldet, nicht gerundet.
 - Der Aufrufer legt eine Staffel ausschließlich in den typisierten Feldern ab;
   `Description` enthält ergänzenden Freitext, keine zweite Kopie dieser Staffel.
   Ein reiner Beschreibungseintrag bleibt erlaubt und wird nicht vom Writer interpretiert.
-- XRechnung verwendet denselben Staffelformatierer, ersetzt aber weiterhin `#`
-  im Freitext durch Leerzeichen und beendet die ausgegebenen Zeilen mit CRLF.
+- XRechnung 3.0 verwendet denselben Staffelformatierer ausschließlich für Skonto.
+  Typisierte Verzugsbedingungen werden mit `TZUGFeRDArgumentException` abgelehnt,
+  auch bei einer Konvertierung aus COMFORT oder EXTENDED. Der Writer erfindet keine
+  ersatzweise Verzugsbeschreibung und verwirft die Kondition nicht stillschweigend.
+- Bereits codierte Zeilen in einer XRechnungs-`Description` müssen ebenfalls
+  BR-DE-18 erfüllen. Gültige Skontozeilen bleiben erhalten; ungültige Zeilen und
+  `#VERZUG#` lösen vor dem ersten Stream-Schreibzugriff `TZUGFeRDArgumentException`
+  aus. `#` in gewöhnlichem Freitext wird weiterhin durch Leerzeichen ersetzt.
 - EXTENDED verwendet seine strukturierten Skonto-/Verzugsunterelemente statt
   codierter Textzeilen. Der UBL-Writer wird durch diese CII-Änderung nicht angepasst.
 
@@ -76,16 +85,19 @@ dieser Einträge bleiben leer. Ein Prozentsatz von null bleibt eine Skontostaffe
 Nach den Staffeln folgt ein separater, untypisierter Eintrag mit BT-9 (Fälligkeitsdatum)
 und ausschließlich dem nicht ausgewerteten Freitext aus BT-20 (Zahlungsbedingungen).
 Die als Staffeln eingelesenen Zeilen stehen nicht nochmals in `Description`.
-Die verbleibenden Textzeilen werden wie im vorhandenen Staffelparser getrimmt
-und mit CRLF verbunden. Weder die ursprüngliche Reihenfolge von Freitext und
+Die verbleibenden Textzeilen bleiben einschließlich ihres Leerraums und ihrer
+XML-normalisierten Zeilenumbrüche erhalten. Ungültige Codierung darf nicht durch
+Trimmen oder Zahlenersatz nachträglich gültig werden. Weder die ursprüngliche Reihenfolge von Freitext und
 Staffeln noch deren ursprüngliche Zahlenformatierung wird als Rohtext gespeichert.
 Bei fehlendem BT-9 (Fälligkeitsdatum) bleibt `DueDate` leer. Der untypisierte Eintrag
 wird auch dann angelegt, wenn er weder Datum noch Freitext enthält. Der Reader
 berechnet weder eine Nettofälligkeit noch ein Skontodatum.
 
 Nur ausdrücklich codierte Staffelzeilen werden ausgewertet; beliebige Freitexte
-und andere mit `#` beginnende Zeilen bleiben Text. Der gemeinsame Parser erkennt
-auch ausdrücklich codierte `#VERZUG#TAGE=...#PROZENT=...#`-Zeilen. Strukturierte
+und andere mit `#` beginnende Zeilen bleiben Text. Außerhalb des ZfD-Profils
+`XRechnung` erkennt der gemeinsame Parser weiterhin syntaktisch korrekte
+`#VERZUG#TAGE=...#PROZENT=...#`-Zeilen als Bibliothekskonvention. Bei XRechnung
+bleiben diese Zeilen nicht interpretierter Text. Strukturierte
 EXTENDED-Unterelemente werden in diesen beiden Profilen nicht mit den Staffeln vermischt.
 Blöcke ohne ausgewertete Staffelzeilen werden wie gewöhnliche Zahlungsbedingungen
 eingelesen; ihr Text wird nicht automatisch in Konditionen umgedeutet.
@@ -101,6 +113,31 @@ beobachtbar: Für beide Profile stehen zuerst die typisierten Staffeln in ihrer
 Reihenfolge und danach der untypisierte Eintrag. Aufrufer lesen die Nettofälligkeit
 an diesem Eintrag, nicht an der ersten Staffel. Sie dürfen `Description` nicht als
 Rohkopie der gesamten XML-Zahlungsbedingungen behandeln.
+
+## BR-DE-18 und ungültige Eingaben
+
+Grundlagen sind [XRechnung 3.0.2, BR-DE-18](https://xeinkauf.de/app/uploads/2024/07/XRechnung-v3.0.2.pdf#page=92),
+der [KoSIT-Ausdruck XR-SKONTO-REGEX](https://github.com/itplr-kosit/xrechnung-schematron/blob/master/src/validation/schematron/common.sch)
+und seine [Anwendung auf CII](https://github.com/itplr-kosit/xrechnung-schematron/blob/master/src/validation/schematron/cii/XRechnung-CII-validation.sch).
+
+- Reihenfolge: `SKONTO`, `TAGE`, `PROZENT`, optional `BASISBETRAG`, jeweils durch
+  `#` getrennt und mit abschließendem `#` sowie LF oder CRLF.
+- Tage sind vorzeichenlose ASCII-Ziffern; explizites `TAGE=0` bleibt gültig.
+- Prozentwerte haben kein Vorzeichen und genau zwei Nachkommastellen mit Punkt.
+  Der optionale Basisbetrag hat ebenfalls zwei Nachkommastellen; der offizielle
+  Ausdruck erlaubt hier auch ein negatives Vorzeichen.
+- KoSIT normalisiert äußeren Leerraum je Zeile. Deshalb bleiben Einrückung und
+  nachgestellte Leerzeichen zulässig, nicht aber Whitespace innerhalb der Segmente.
+- Fehlende Segmente, `FRIST`, zusätzliche Segmente, Dezimalkommas, Exponenten,
+  fehlende Abschlusszeichen und Zahlen außerhalb der Delphi-Integer-/Currency-
+  Wertebereiche erzeugen keinen typisierten Eintrag. Es gibt keinen Ersatz durch null.
+- Der Reader wirft wegen solcher Textangaben keine neue Exception. Er erhält die
+  Zeile als Text, auch wenn derselbe Block daneben gültige Staffeln enthält.
+  In COMFORT und EXTENDED bleibt dieser Text beim Roundtrip erhalten; XRechnung
+  verweigert seine nicht regelkonforme Ausgabe ausdrücklich.
+- `TryParseEncodedPaymentTerm` liefert bei ungültiger Codierung `False` und `nil`.
+  Bei Erfolg gehört das erzeugte Objekt dem Aufrufer. Reader und Writer verwenden
+  denselben Parser; bestehende öffentliche Typen und Signaturen bleiben erhalten.
 
 ## Beispiel und EXTENDED-Abgrenzung
 
@@ -166,16 +203,24 @@ verschiedenen Tageszahlen prüfen diese EXTENDED-Fälle zusätzlich.
   validierte Gesamtrechnung.
 - `TestPaymentTermsProfileConversion`: COMFORT und XRechnung jeweils nach COMFORT,
   XRechnung und EXTENDED, mit und ohne BT-9 (Fälligkeitsdatum). Zwei Skontostaffeln
-  einschließlich Nullprozent-Skonto sowie eine Verzugsstaffel werden geprüft.
+  einschließlich Nullprozent-Skonto werden geprüft.
   Geänderte Tageszahl, Prozentsatz und Basisbetrag müssen ausschließlich aus dem
   Modell geschrieben werden, ohne Resttext oder doppelte Zeilen. Die Ausgabe wird
   direkt geprüft, erneut eingelesen und auf stabile erneute Serialisierung geprüft.
+- `TestEncodedPaymentTermSyntax`: gültige und ungültige Syntax einschließlich
+  expliziter Nullwerte, Integer-/Currency-Überlauf und optionaler Basisbeträge,
+  jeweils allein und neben einer gültigen Staffel in COMFORT, XRechnung und EXTENDED.
+  Der Roundtrip prüft auch den Erhalt nicht interpretierter Textzeilen.
+- `TestEncodedPaymentTermWriter`: zulässige Nullwerte, negative Werte,
+  unerlaubte Rundung, gültige und ungültige Rohtexte sowie die profilabhängige
+  Behandlung von Verzugsbedingungen.
 
-Win64/Debug, Delphi 11 und Delphi 13: jeweils 559 von 559 Tests erfolgreich,
+Win64/Debug, Delphi 11 und Delphi 13: jeweils 595 von 595 Tests erfolgreich,
 keine Fehler und keine übersprungenen Tests.
 Quellkodierungs- und Count-Assertion-Prüfung: jeweils 101 Dateien ohne Befund.
-Die Gegenprobe ohne die Korrektur zur strukturierten Ausgabe und vereinheitlichten
-Reader-Belegung scheitert unter Delphi 13 in allen sechs Konvertierungsfällen;
-die übrigen 215 Tests der Fixture bestehen. Die korrigierten Gesamtläufe enthalten
-auch alle 221 Tests dieser Fixture. Text und Datum werden direkt im XML geprüft,
+Die Gegenprobe mit permissivem Parser weist unter Delphi 13 unter anderem
+fälschlich erzeugte Staffeln bei `TAGE=ABC`, negativen oder überlaufenden Tageszahlen
+und ungültigen Dezimalangaben nach. Die Writer-Tests prüfen unerlaubte Rundung
+und unzulässige Verzugsnotation. Die korrigierten Gesamtläufe enthalten
+alle 257 Tests dieser Fixture. Text und Datum werden direkt im XML geprüft,
 nicht allein durch Roundtrips.

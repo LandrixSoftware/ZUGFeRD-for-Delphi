@@ -257,30 +257,24 @@ begin
   // we handle lines of the following format
   // #SKONTO#TAGE=2#PROZENT=2.00#BASISBETRAG=252.94#
   // #SKONTO#TAGE=4#PROZENT=4.01#
-  // #VERZUG#TAGE=14#PROZENT=1.0#
+  // #VERZUG#TAGE=14#PROZENT=1.00# (nur außerhalb XRechnung 3.0)
 
   for var i: Integer := 0 to nodes.length-1 do
   begin
-    var Terms: TStringList := TStringList.Create;
+    var Terms := TObjectList<TZUGFeRDPaymentTerms>.Create(True);
     try
       var Description: string := '';
-      var Lines: TStringList := TStringList.Create;
-      try
-        Lines.Text := TZUGFeRDXmlUtils.NodeAsString(nodes[i], './/ram:Description');
-        for var Line in Lines do
-        begin
-          var TrimmedLine: string := Trim(Line);
-          if (Length(TrimmedLine)>0) and (TrimmedLine[1]='#') and
-            (not separateNetTerm or TrimmedLine.StartsWith('#SKONTO#TAGE=') or TrimmedLine.StartsWith('#VERZUG#TAGE=')) then
-            Terms.Add(TrimmedLine)
-          else // preserve text descriptions
-            if Description='' then
-              Description:= Trim(Line)
-            else
-              Description:= Description+#13#10+Trim(Line)
-        end;
-      finally
-        Lines.Free
+      var Lines := TZUGFeRDXmlUtils.NodeAsString(nodes[i], './/ram:Description').Split([#10]);
+      for var lineIndex := 0 to High(Lines) do
+      begin
+        var line := Lines[lineIndex];
+        if lineIndex < High(Lines) then
+          line := line + #10;
+        var parsedTerm: TZUGFeRDPaymentTerms;
+        if TryParseEncodedPaymentTerm(line, invoice.Profile <> TZUGFeRDProfile.XRechnung, parsedTerm) then
+          Terms.Add(parsedTerm)
+        else // Freitext und ungültige Codierung unverändert erhalten, nicht durch Trim nachträglich gültig machen.
+          Description := Description + line;
       end;
 
       // Block ohne #SKONTO#/#VERZUG#-Zeile, z.B. das Netto-Zahlungsziel neben einem
@@ -296,9 +290,10 @@ begin
       try
         var merged: boolean := false;
         var first: boolean := true;
-        for var Term in Terms do
+        while Terms.Count > 0 do
         begin
-          var paymentTerm : TZUGFeRDPaymentTerms := TZUGFeRDPaymentTerms.Create;
+          var paymentTerm := Terms.Extract(Terms[0]);
+          invoice.PaymentTermsList.Add(paymentTerm);
           if first and not separateNetTerm then
           begin
             // Angaben, die es je Block nur einmal gibt, am ersten Eintrag
@@ -307,25 +302,8 @@ begin
             paymentTerm.PartialPaymentAmount:= structured.PartialPaymentAmount;
             first:= false;
           end;
-          var Parts: TArray<string> := Term.Split(['#']); // 0 Leer, 1 SKONTO/VERZUG, 2 TAGE, 3 PROZENT, 4 Leer or BASISWERT
-          if Length(Parts)>=4 then
-          begin
-            if Parts[1]='SKONTO' then
-              paymentTerm.PaymentTermsType:= TZUGFeRDPaymentTermsType.Skonto
-            else
-            if Parts[1]='VERZUG' then
-              paymentTerm.PaymentTermsType:= TZUGFeRDPaymentTermsType.Verzug;
-            if copy(Parts[2], 1, 5)='TAGE=' then
-              paymentTerm.DueDays:= StrToIntDef(Copy(Parts[2], 6, Length(Parts[2])), 0);
-            if copy(Parts[3], 1, 8)='PROZENT=' then
-              paymentTerm.Percentage:= StrToFloatDef(Copy(Parts[3], 9, Length(Parts[3])), 0, TFormatSettings.Invariant);
-            // ohne abschließendes '#' gibt es kein Parts[4]
-            if (Length(Parts)>=5) and (copy(Parts[4], 1, 12)='BASISBETRAG=') then
-              paymentTerm.BaseAmount:= StrToCurrDef(copy(Parts[4], 13, Length(Parts[4])), 0, TFormatSettings.Invariant);
-          end;
           if not merged and not separateNetTerm then
             merged := MergeStructuredPaymentTerm(paymentTerm, structured);
-          invoice.PaymentTermsList.Add(paymentTerm);
         end;
         if separateNetTerm then
         begin
@@ -333,7 +311,7 @@ begin
           // Die Writer erzeugen die codierten Staffeln aus den typisierten Feldern, auch beim Profilwechsel.
           var netTerm := TZUGFeRDPaymentTerms.Create;
           invoice.PaymentTermsList.Add(netTerm);
-          netTerm.Description := Trim(Description);
+          netTerm.Description := Description;
           netTerm.DueDate := structured.DueDate;
         end;
       finally
