@@ -553,7 +553,8 @@ begin
     Result.DuePayableAmount := TZUGFeRDXmlUtils.NodeAsDecimal(doc.documentElement, '//cac:LegalMonetaryTotal/cbc:PayableAmount');
 
     // Accounting Cost
-    nodes := doc.selectNodes('//cbc:AccountingCost');
+    // BT-19 (Buchungsreferenz des Käufers) darf keine positionsbezogenen Angaben einsammeln.
+    nodes := doc.selectNodes('/*/cbc:AccountingCost');
     for i := 0 to nodes.length - 1 do
     begin
       var content : string := TZUGFeRDXmlUtils.NodeAsString(nodes[i], '.');
@@ -832,6 +833,11 @@ begin
 
   Result := TZUGFeRDTradeLineItem.Create(lineId);
   try
+
+    // BT-133 (Buchungsreferenz des Käufers auf Positionsebene) gehört ausschließlich zu dieser Position.
+    var AccountingReference := TZUGFeRDXmlUtils.NodeAsString(tradeLineItem, './cbc:AccountingCost');
+    if AccountingReference.Trim <> '' then
+      Result.AddReceivableSpecifiedTradeAccountingAccount(AccountingReference);
 
     Result.GlobalID.SchemeID := TEnumExtensions<TZUGFeRDGlobalIDSchemeIdentifiers>.StringToNullableEnum(
       TZUGFeRDXmlUtils.NodeAsString(tradeLineItem, './cac:Item/cac:StandardItemIdentification/cbc:ID/@schemeID'));
