@@ -386,6 +386,10 @@ type
     [Test]
     procedure TestAddedCodeListEntries;
     [Test]
+    [TestCase('CII', '0,BilledQuantity')]
+    [TestCase('UBL', '1,InvoicedQuantity')]
+    procedure TestQuantityCodeXml(formatOrd: Integer; const quantityElement: string);
+    [Test]
     [TestCase('Standard', 'S')]
     [TestCase('Exempt', 'E')]
     [TestCase('ReverseCharge', 'AE')]
@@ -574,7 +578,7 @@ begin
   Result.validateOnParse := False;
   Result.preserveWhiteSpace := preserveWhitespace;
   Result.setProperty('SelectionLanguage', 'XPath');
-  Assert.IsTrue(Result.loadXML(xml), 'Die erzeugte CII-Rechnung muss wohlgeformtes XML sein.');
+  Assert.IsTrue(Result.loadXML(xml), 'Die erzeugte Rechnung muss wohlgeformtes XML sein.');
 end;
 
 function ChildNodeText(node: IXMLDOMNode; const localName: string): string;
@@ -6896,6 +6900,50 @@ begin
     end;
   finally
     desc.Free;
+  end;
+end;
+
+// BT-130 (Maßeinheit der in Rechnung gestellten Menge): Der XML-Code ist unabhängig von der fachlichen Beschreibung.
+procedure TZUGFeRD22Tests.TestQuantityCodeXml(formatOrd: Integer; const quantityElement: string);
+var
+  invoice: TZUGFeRDInvoiceDescriptor;
+
+  procedure CheckCode(unitCode: TZUGFeRDQuantityCodes; const expectedCode: string);
+  begin
+    invoice.TradeLineItems[0].UnitCode := unitCode;
+    var stream := TStringStream.Create('', TEncoding.UTF8);
+    try
+      invoice.Save(stream, TZUGFeRDVersion.Version23, TZUGFeRDProfile.XRechnung, TZUGFeRDFormats(formatOrd));
+      var document := ParseInvoiceXml(stream.DataString);
+      var attribute := document.selectSingleNode('//*[local-name()="' + quantityElement + '"]/@unitCode');
+      Assert.IsNotNull(attribute, quantityElement);
+      Assert.AreEqual(expectedCode, string(attribute.text), quantityElement);
+
+      stream.Position := 0;
+      var loaded := TZUGFeRDInvoiceDescriptor.Load(stream);
+      try
+        Assert.AreEqual(unitCode, loaded.TradeLineItems[0].UnitCode.Value, expectedCode);
+      finally
+        loaded.Free;
+      end;
+    finally
+      stream.Free;
+    end;
+  end;
+
+begin
+  invoice := TZUGFeRDInvoiceProvider.CreateInvoice;
+  try
+    CheckCode(TZUGFeRDQuantityCodes.FF, 'FF');
+    CheckCode(TZUGFeRDQuantityCodes.DTN, 'DTN');
+    CheckCode(TZUGFeRDQuantityCodes.XCH, 'XCH');
+    CheckCode(TZUGFeRDQuantityCodes.C62, 'C62');
+    CheckCode(TZUGFeRDQuantityCodes.H87, 'H87');
+    CheckCode(TZUGFeRDQuantityCodes.LS, 'LS');
+    // PCE ist ein Lesealias für C62, kein zweiter Protokollwert für H87.
+    Assert.AreEqual(TZUGFeRDQuantityCodes.C62, TEnumExtensions<TZUGFeRDQuantityCodes>.StringToNullableEnum('PCE').Value);
+  finally
+    invoice.Free;
   end;
 end;
 

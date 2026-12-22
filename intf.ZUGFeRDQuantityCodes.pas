@@ -76,10 +76,9 @@ type
     C26,
 
     /// <summary>
-    /// Eins (Stück)
-    /// Abkürzung: Stk.
+    /// Eins (one, Synonym: unit)
     ///
-    /// Previously, PCE was also used. This has been removed.
+    /// PCE wird als Alias eingelesen. Ausgegeben wird C62.
     /// </summary>
     [EnumStringValue('C62', 'PCE')]
     C62,
@@ -169,7 +168,7 @@ type
     GV,
 
     /// <summary>
-    /// Piece: A unit of count defining the number of pieces (piece: a single item, article or exemplar).
+    /// Stück (piece): Anzahl einzelner Gegenstände, Artikel oder Exemplare.
     /// </summary>
     /// <seealso cref="QuantityCodes.C62"/>
     H87,
@@ -288,7 +287,7 @@ type
     LN,
 
     /// <summary>
-    /// Pauschale
+    /// Pauschale (lump sum)
     /// Abkürzung: pausch.
     /// </summary>
     LS,
@@ -571,11 +570,10 @@ type
     XPK,
 
     /// <summary>
-    /// Ar
-    /// Abkürzung: a
+    /// Hundert Kubikmeter (hundred cubic metre)
     /// </summary>
     /// <remarks>
-    /// 100 m^2
+    /// 100 m³
     /// </remarks>
     FF,
 
@@ -675,7 +673,7 @@ type
     XPU,
 
     /// <summary>
-    /// Container
+    /// Truhe
     /// Chest
     /// </summary>
     XCH,
@@ -693,7 +691,7 @@ type
     XMT,
 
     /// <summary>
-    /// Zentner
+    /// Dezitonne (100 kg)
     /// decitonne
     /// </summary>
     DTN,
