@@ -305,6 +305,13 @@ back the other way.
 
 ## Related project
 
+[EInvoice-for-Pascal](https://github.com/LandrixSoftware/EInvoice-for-Pascal) is the successor library:
+XRechnung, ZUGFeRD / Factur-X and Peppol BIS Billing from one code base for Delphi 6 to 13 and Free Pascal,
+with a semantic EN 16931 model, a CII syntax model with everything Factur-X EXTENDED has, and validation
+against the official KoSIT configurations without Java. This library stays available and maintained;
+[Moving from ZUGFeRD-for-Delphi](https://github.com/LandrixSoftware/EInvoice-for-Pascal/blob/main/docs/compat-zugferd.md)
+explains the way over.
+
 [XRechnung-for-Delphi](https://github.com/LandrixSoftware/XRechnung-for-Delphi) covers the same
 invoice formats with a data model built around the EN 16931 business terms, and can use this library
 as an optional reading path for profile content beyond that model.
