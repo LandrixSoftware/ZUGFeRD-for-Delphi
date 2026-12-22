@@ -96,6 +96,45 @@ type
   public
   end;
 
+// BR-DE-18: Eine ganze, mit LF/CRLF abgeschlossene Zeile prüfen; bei ungültiger Syntax oder Werteüberlauf bleibt paymentTerm nil.
+// Der Aufrufer besitzt den bei Erfolg erzeugten Eintrag. allowPenalty ist nur außerhalb XRechnung 3.0 zulässig.
+function TryParseEncodedPaymentTerm(const line: string; allowPenalty: Boolean; out paymentTerm: TZUGFeRDPaymentTerms): Boolean;
+
 implementation
+
+uses System.SysUtils, System.RegularExpressions;
+
+// Syntax gemäß KoSIT XR-SKONTO-REGEX, mit expliziter Prüfung des vollständigen Zeilenendes.
+// https://github.com/itplr-kosit/xrechnung-schematron/blob/master/src/validation/schematron/common.sch
+function TryParseEncodedPaymentTerm(const line: string; allowPenalty: Boolean; out paymentTerm: TZUGFeRDPaymentTerms): Boolean;
+var
+  days: Integer;
+  percentage, baseAmount: Currency;
+begin
+  Result := False;
+  paymentTerm := nil;
+  // KoSIT verwendet normalize-space je Zeile: äußere Einrückung ist erlaubt, Whitespace innerhalb der Segmente nicht.
+  var matched := TRegEx.Match(line, '\A[ \t]*#(SKONTO|VERZUG)#TAGE=([0-9]+)#PROZENT=([0-9]+\.[0-9]{2})(?:#BASISBETRAG=(-?[0-9]+\.[0-9]{2}))?#[ \t]*\r?\n\z');
+  if not matched.Success then
+    Exit;
+  if (matched.Groups[1].Value = 'VERZUG') and not allowPenalty then
+    Exit;
+  if not TryStrToInt(matched.Groups[2].Value, days) or
+    not TryStrToCurr(matched.Groups[3].Value, percentage, TFormatSettings.Invariant) then
+    Exit;
+  var hasBaseAmount := matched.Groups.Count > 4;
+  if hasBaseAmount and not TryStrToCurr(matched.Groups[4].Value, baseAmount, TFormatSettings.Invariant) then
+    Exit;
+  paymentTerm := TZUGFeRDPaymentTerms.Create;
+  if matched.Groups[1].Value = 'VERZUG' then
+    paymentTerm.PaymentTermsType := TZUGFeRDPaymentTermsType.Verzug
+  else
+    paymentTerm.PaymentTermsType := TZUGFeRDPaymentTermsType.Skonto;
+  paymentTerm.DueDays := days;
+  paymentTerm.Percentage := percentage;
+  if hasBaseAmount then
+    paymentTerm.BaseAmount := baseAmount;
+  Result := True;
+end;
 
 end.

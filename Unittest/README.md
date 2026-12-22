@@ -29,7 +29,7 @@ DUnitX test or fixture name:
 
 ## Selecting tests
 
-Der Writer-Vertrag für BT-9 und die getrennte Reader-Analyse stehen in
+Die Reader- und Writer-Verträge für BT-9 (Fälligkeitsdatum) und BT-20 (Zahlungsbedingungen) stehen in
 [PaymentTerms.md](PaymentTerms.md).
 
 The native DUnitX syntax uses colons: `--run:<qualified-name>`, `--xmlfile:<path>` and
