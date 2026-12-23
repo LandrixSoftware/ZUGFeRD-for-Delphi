@@ -65,6 +65,11 @@ type
     procedure TestPaymentTermsNetDueDateIsBT9(variant: Integer; const expectedDueDate: string);
     [Test]
     procedure TestPriceBaseQuantityUnitCodeIsRead;
+    [TestCase('InvoiceWithHeader', '0,1')]
+    [TestCase('InvoiceWithoutHeader', '0,0')]
+    [TestCase('CreditNoteWithHeader', '1,1')]
+    [TestCase('CreditNoteWithoutHeader', '1,0')]
+    procedure TestAccountingReferencesRemainAtTheirLevel(CreditNote, IncludeHeader: Integer);
     [Test]
     procedure TestMissingPriceBaseQuantityUnitCodeRemainsEmpty;
     [Test]
@@ -599,6 +604,54 @@ begin
     end;
   finally
     desc.Free;
+  end;
+end;
+
+// BT-19 (Buchungsreferenz des Käufers) und BT-133 (Buchungsreferenz des Käufers auf Positionsebene) bleiben getrennt.
+procedure TXRechnungUBLTests.TestAccountingReferencesRemainAtTheirLevel(CreditNote, IncludeHeader: Integer);
+const
+  AmountEnd = '</cbc:LineExtensionAmount>';
+var
+  Descriptor, LoadedInvoice: TZUGFeRDInvoiceDescriptor;
+  Stream: TStringStream;
+  Content, LineTag: string;
+  LineStart, AmountEndPosition: Integer;
+begin
+  Descriptor := TZUGFeRDInvoiceProvider.CreateInvoice;
+  try
+    if CreditNote = 1 then
+      Descriptor.Type_ := TZUGFeRDInvoiceType.CreditNote;
+    if IncludeHeader = 1 then
+      Descriptor.AddReceivableSpecifiedTradeAccountingAccount('HEADER-TEST');
+    Content := SaveAsUBL(Descriptor);
+    if CreditNote = 1 then
+      LineTag := '<cac:CreditNoteLine>'
+    else
+      LineTag := '<cac:InvoiceLine>';
+    LineStart := Pos(LineTag, Content);
+    Assert.IsTrue(LineStart > 0);
+    AmountEndPosition := Pos(AmountEnd, Content, LineStart);
+    Assert.IsTrue(AmountEndPosition > LineStart);
+    // Der Eingangswert wird unabhängig von der Schreibunterstützung in die erste Position eingefügt.
+    Insert('<cbc:AccountingCost>547350;75</cbc:AccountingCost>', Content, AmountEndPosition + Length(AmountEnd));
+    Stream := TStringStream.Create(Content, TEncoding.UTF8);
+    try
+      LoadedInvoice := TZUGFeRDInvoiceDescriptor.Load(Stream);
+      try
+        Assert.AreEqual(IncludeHeader, Integer(LoadedInvoice.ReceivableSpecifiedTradeAccountingAccounts.Count));
+        if IncludeHeader = 1 then
+          Assert.AreEqual('HEADER-TEST', LoadedInvoice.ReceivableSpecifiedTradeAccountingAccounts[0].TradeAccountID);
+        Assert.AreEqual(1, Integer(LoadedInvoice.TradeLineItems[0].ReceivableSpecifiedTradeAccountingAccounts.Count));
+        Assert.AreEqual('547350;75', LoadedInvoice.TradeLineItems[0].ReceivableSpecifiedTradeAccountingAccounts[0].TradeAccountID);
+        Assert.AreEqual(0, Integer(LoadedInvoice.TradeLineItems[1].ReceivableSpecifiedTradeAccountingAccounts.Count));
+      finally
+        LoadedInvoice.Free;
+      end;
+    finally
+      Stream.Free;
+    end;
+  finally
+    Descriptor.Free;
   end;
 end;
 
